@@ -23,6 +23,7 @@ flutter build windows --release                   # Windows x64 (needs a Windows
 - Release signing: `android/key.properties` or `ANDROID_KEYSTORE_*` env/secrets; otherwise the debug key.
 - The Gradle `merge*NativeLibs` tasks run `tool/trim_ytdlp_bundles.py` (needs `python3`; skipped with a warning if missing) to strip unused files from yt-dlp's bundled Python/FFmpeg archives.
 - Debug builds package only `arm64-v8a` (add `x86_64` in `android/app/build.gradle.kts` for Intel emulators).
+- `media_kit_video` is vendored in `third_party/media_kit_video` (pubspec `dependency_overrides`), patched so `onDetachedFromEngine` releases its video surfaces (otherwise mpv's next frame crashes on the detached engine); when upgrading it, copy the new version there and re-apply `disposeAll()`.
 
 ## Releases
 
