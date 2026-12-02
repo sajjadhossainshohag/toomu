@@ -204,16 +204,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       player.stream.duration.listen((v) => duration.value = v),
       player.stream.rate.listen((v) => rate.value = v),
       player.stream.completed.listen((done) {
-        if (!done) return;
-        // A stream that "ends" well before its length was cut off by the
-        // server: reconnect at that point instead of moving on.
-        final total = current.duration ?? duration.value;
-        if (current.isStream && total > Duration.zero && player.state.position < total - const Duration(seconds: 10)) {
-          _streamFailed(force: true);
-          return;
-        }
-        if (!_session.private) _resume.save(current.resumeKey, duration.value, duration.value); // finished
-        if (hasNext) next();
+        if (done) onCompleted();
       }),
       player.stream.error.listen((e) {
         debugPrint('[Video] $e');
@@ -526,6 +517,26 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   void playPause() {
     player.playOrPause();
     showControls();
+  }
+
+  /// The video reached its end: the next one in the list, or for a YouTube video on its own the first Up next
+  /// video (YouTube's Autoplay, unless turned off in Settings).
+  @visibleForTesting
+  Future<void> onCompleted() async {
+    if (items.isEmpty) return;
+    // A stream that "ends" well before its length was cut off by the
+    // server: reconnect at that point instead of moving on.
+    final total = current.duration ?? duration.value;
+    if (current.isStream && total > Duration.zero && position.value < total - const Duration(seconds: 10)) {
+      _streamFailed(force: true);
+      return;
+    }
+    if (!_session.private) _resume.save(current.resumeKey, duration.value, duration.value); // finished
+    if (hasNext) {
+      await next();
+    } else if (current.youtubeId != null && _settings.videoAutoplayNext.value && canSkipNext) {
+      await next();
+    }
   }
 
   Future<void> next() async {

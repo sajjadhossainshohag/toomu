@@ -395,6 +395,28 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
+  testWidgets('a YouTube video that ends plays the first Up next video by itself, like YouTube\'s Autoplay',
+      (tester) async {
+    await open(tester, const Size(390, 844));
+    await tester.pump();
+    final c = Get.find<VideoPlaybackController>()..position.value = const Duration(minutes: 18);
+    final yt = Get.find<YoutubeController>() as _Yt;
+    await c.onCompleted();
+    expect(yt.skips, ['bbbbbbbbbbb from aaaaaaaaaaa'], reason: 'the video ended and nothing played next');
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('with Autoplay turned off in Settings, a YouTube video that ends stays on its last frame',
+      (tester) async {
+    await open(tester, const Size(390, 844));
+    await tester.pump();
+    SettingsService.to.setVideoAutoplayNext(false);
+    final yt = Get.find<YoutubeController>() as _Yt;
+    await (Get.find<VideoPlaybackController>()..position.value = const Duration(minutes: 18)).onCompleted();
+    expect(yt.skips, isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   testWidgets('tapping an Up next video opens it in the player', (tester) async {
     await open(tester, const Size(390, 844));
     await tester.pump();

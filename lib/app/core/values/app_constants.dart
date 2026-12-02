@@ -54,6 +54,7 @@ abstract class AppConstants {
   static const kBubbleEnabled = 'floating_button_enabled';
   static const kVideoBackgroundPlay = 'video_background_play';
   static const kVideoAutoPip = 'video_auto_pip';
+  static const kVideoAutoplayNext = 'video_autoplay_next';
   static const kCaptureMedia = 'browser_capture_media';
   static const kClipboardLinks = 'clipboard_links';
   static const kCrashReports = 'crash_reports';

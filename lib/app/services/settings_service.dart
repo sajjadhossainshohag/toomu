@@ -18,6 +18,9 @@ class SettingsService extends GetxService {
   /// Video player: shrink into picture-in-picture when pressing Home.
   final videoAutoPip = true.obs;
 
+  /// Video player: a YouTube video that ends plays the first Up next video, like YouTube's Autoplay.
+  final videoAutoplayNext = true.obs;
+
   /// Test switch (Diagnostics): Android's decoder draws straight to the screen instead of copying every frame.
 
   final captureMedia = true.obs;
@@ -49,6 +52,7 @@ class SettingsService extends GetxService {
         AppConstants.defaultConnectionsPerDownload;
     videoBackgroundPlay.value = _storage.read<bool>(AppConstants.kVideoBackgroundPlay) ?? false;
     videoAutoPip.value = _storage.read<bool>(AppConstants.kVideoAutoPip) ?? true;
+    videoAutoplayNext.value = _storage.read<bool>(AppConstants.kVideoAutoplayNext) ?? true;
     captureMedia.value = _storage.read<bool>(AppConstants.kCaptureMedia) ?? true;
     clipboardLinks.value = _storage.read<bool>(AppConstants.kClipboardLinks) ?? true;
     crashReports.value = _storage.read<bool>(AppConstants.kCrashReports) ?? true;
@@ -104,6 +108,11 @@ class SettingsService extends GetxService {
   void setVideoAutoPip(bool v) {
     videoAutoPip.value = v;
     _storage.write(AppConstants.kVideoAutoPip, v);
+  }
+
+  void setVideoAutoplayNext(bool v) {
+    videoAutoplayNext.value = v;
+    _storage.write(AppConstants.kVideoAutoplayNext, v);
   }
 
   void setThemeMode(ThemeMode mode) {

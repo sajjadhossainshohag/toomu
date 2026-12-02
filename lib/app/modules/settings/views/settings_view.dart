@@ -238,6 +238,14 @@ class SettingsView extends GetView<SettingsController> {
                         onTap: () => controller.settings
                             .setVideoBackgroundPlay(!controller.settings.videoBackgroundPlay.value),
                       ),
+                      AppRow(
+                        icon: Icons.skip_next_rounded,
+                        tint: ColorConstants.tileVideo,
+                        label: 'Autoplay next video',
+                        toggled: controller.settings.videoAutoplayNext.value,
+                        onTap: () => controller.settings
+                            .setVideoAutoplayNext(!controller.settings.videoAutoplayNext.value),
+                      ),
                     ],
                   ),
                   SizedBox(height: 18 * scale),
