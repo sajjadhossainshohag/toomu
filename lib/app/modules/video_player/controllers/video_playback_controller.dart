@@ -12,6 +12,7 @@ import 'package:volume_controller/volume_controller.dart';
 
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/frame_probe.dart';
+import '../../../core/utils/host_os.dart';
 import '../../../core/values/app_constants.dart';
 import '../../../data/models/video_item.dart';
 import '../../../data/repositories/video_resume_repository.dart';
@@ -217,7 +218,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       }),
       player.stream.height.listen((_) => _syncAspect()),
     ]);
-    _platform.invokeMethod<bool>('pipSupported').then((v) => pipSupported.value = (v ?? false) && !_session.private);
+    if (!HostOs.isWindows) _platform.invokeMethod<bool>('pipSupported').then((v) => pipSupported.value = (v ?? false) && !_session.private);
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _savePosition(onlyIfMoved: true));
     if (rejoined) {
       // Back from the mini bar: same file, keep playing where it is.
@@ -243,7 +244,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     }
     WidgetsBinding.instance.removeObserver(this);
     _liveSeek.cancel();
-    _platform.invokeMethod<void>('updatePip', {'autoEnter': false, 'playing': false});
+    if (!HostOs.isWindows) _platform.invokeMethod<void>('updatePip', {'autoEnter': false, 'playing': false});
     // Background play on + playing → the audio continues after leaving the
     // player (notification + mini bar); otherwise the session ends.
     final keepPlaying = _minimizing || (backgroundPlay.value && playing.value);
@@ -286,12 +287,14 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   void _syncPlatform() {
     final w = player.state.width ?? current.width;
     final h = player.state.height ?? current.height;
-    _platform.invokeMethod<void>('updatePip', {
-      'width': w == 0 ? 16 : w,
-      'height': h == 0 ? 9 : h,
-      'playing': playing.value,
-      'autoEnter': _settings.videoAutoPip.value && playing.value && !_session.private,
-    });
+    if (!HostOs.isWindows) {
+      _platform.invokeMethod<void>('updatePip', {
+        'width': w == 0 ? 16 : w,
+        'height': h == 0 ? 9 : h,
+        'playing': playing.value,
+        'autoEnter': _settings.videoAutoPip.value && playing.value && !_session.private,
+      });
+    }
     _session.syncMedia();
   }
 

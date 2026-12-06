@@ -1,13 +1,24 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:toomu/app/core/utils/host_os.dart';
 import 'package:toomu/app/core/utils/shell_open.dart';
+import 'package:toomu/app/modules/browser/controllers/browser_controller.dart';
 import 'package:toomu/app/modules/browser/media_button.dart';
+import 'package:toomu/app/modules/browser/views/tab_web_view.dart';
+import 'package:toomu/app/modules/home/controllers/home_controller.dart';
 import 'package:toomu/app/services/download_service.dart';
+import 'package:toomu/app/services/permission_service.dart';
+import 'package:toomu/app/services/settings_service.dart';
+import 'package:toomu/app/services/storage_service.dart';
+
+import 'support/temp_storage.dart';
 
 class _Paths extends PathProviderPlatform with MockPlatformInterfaceMixin {
   @override
@@ -118,6 +129,42 @@ void main() {
       await openInExplorer(r'C:\Users\me\Downloads/Toomu');
       expect(started.single.$1, 'explorer');
       expect(started.single.$2, [r'C:\Users\me\Downloads\Toomu']);
+    });
+  });
+
+  group('Android-only channels on Windows', () {
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      HostOs.override = 'windows';
+    });
+    tearDown(Get.reset);
+
+    test('opening the app does not crash asking for the share intent it was opened with', () async {
+      final dir = await useTempStorageDir();
+      addTearDown(() => deleteTempStorageDir(dir));
+      Get.put(StorageService(await tempBox('intents', dir)));
+      Get.put(PermissionService());
+      Get.put(SettingsService()).clipboardLinks.value = false;
+      HomeController().onReady();
+      await pumpEventQueue();
+    });
+
+    testWidgets('a browser tab opens on Windows (no find-in-page there to crash it)', (tester) async {
+      WindowsInAppWebViewPlatform.registerWith();
+      await tester.runAsync(() async {
+        final dir = await useTempStorageDir();
+        addTearDown(() => deleteTempStorageDir(dir));
+        Get.put(StorageService(await tempBox('tab', dir)));
+      });
+      Get.put(SettingsService());
+      Get.put(PermissionService());
+      await tester.pumpWidget(MaterialApp(home: TabWebView(tab: BrowserController(url: 'https://example.com'))));
+      expect(tester.takeException(), isNull);
+    });
+
+    test('an app update download does not crash showing its progress notification', () async {
+      DownloadService().showAppUpdate(status: 'Downloading');
+      await pumpEventQueue();
     });
   });
 }

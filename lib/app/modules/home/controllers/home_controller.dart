@@ -8,6 +8,7 @@ import '../../../services/download_service.dart';
 import '../../../services/tiktok_service.dart';
 import '../../../services/ytdlp_service.dart';
 
+import '../../../core/utils/host_os.dart';
 import '../../../core/utils/link_parser.dart';
 import '../../../data/models/video_item.dart';
 import '../../../data/providers/local_music_provider.dart';
@@ -142,6 +143,7 @@ class HomeController extends GetxController with WidgetsBindingObserver {
   // ------------------------------------------------------- share & bubble
 
   Future<void> _initialIntent() async {
+    if (HostOs.isWindows) return;
     final payload = await _intents.invokeMapMethod<String, dynamic>('initial');
     if (payload != null) await _handleIntent(payload);
   }

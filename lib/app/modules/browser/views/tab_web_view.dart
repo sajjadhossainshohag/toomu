@@ -18,7 +18,7 @@ class TabWebView extends StatefulWidget {
 
 class _TabWebViewState extends State<TabWebView> {
   PullToRefreshController? _pull;
-  late final FindInteractionController _find;
+  FindInteractionController? _find;
 
   /// The page's scripts, built when its WebView is made (it reads them
   /// only then), fresh for each page.
@@ -29,14 +29,14 @@ class _TabWebViewState extends State<TabWebView> {
   @override
   void initState() {
     super.initState();
-    // Pull down to reload (Android; Windows' WebView2 has no such gesture).
+    // Pull to reload and find in page: Android only (flutter_inappwebview_windows has neither).
     if (HostOs.isAndroid) {
       _pull = PullToRefreshController(
         settings: PullToRefreshSettings(color: ColorConstants.primary),
         onRefresh: () => c.web?.reload(),
       );
+      _find = FindInteractionController(onFindResultReceived: (_, active, total, _) => c.onFindResult(active, total));
     }
-    _find = FindInteractionController(onFindResultReceived: (_, active, total, _) => c.onFindResult(active, total));
     c.attach(pullToRefresh: _pull, find: _find);
   }
 

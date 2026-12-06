@@ -11,6 +11,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/utils/device_profile.dart';
+import '../core/utils/host_os.dart';
 import '../core/utils/subtitles.dart';
 import '../data/models/video_item.dart';
 import '../data/models/youtube_stream.dart';
@@ -483,7 +484,7 @@ class VideoSessionService extends GetxService {
 
   Future<void> _syncMediaOnce() async {
     final item = current;
-    if (!_active || item == null) return;
+    if (!_active || item == null || HostOs.isWindows) return;
     final enabled = SettingsService.to.videoBackgroundPlay.value && !private;
     if (!enabled) {
       if (_mediaOn) await _stopMedia();

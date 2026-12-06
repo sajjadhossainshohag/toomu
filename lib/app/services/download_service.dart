@@ -870,7 +870,7 @@ class DownloadService extends GetxService {
         .toList();
     final update = _appUpdateCard;
     if (active.isEmpty && update != null) {
-      _notify.invokeMethod<void>('update', {
+      _sendNotification('update', {
         'title': 'Downloading Toomu update',
         'text': update['status'],
         'progress': update['progress'],
@@ -881,7 +881,7 @@ class DownloadService extends GetxService {
     if (active.isEmpty) {
       _notifyTimer?.cancel();
       _notifyTimer = null;
-      _notify.invokeMethod<void>('stop');
+      _sendNotification('stop');
       return;
     }
     final queued = tasks
@@ -892,7 +892,7 @@ class DownloadService extends GetxService {
     final speed = active.fold(0, (s, t) => s + t.speed.value);
     final eta = _eta(total - done, speed);
 
-    _notify.invokeMethod<void>('update', {
+    _sendNotification('update', {
       'title': 'Downloading ${active.length} files',
       'text': <String>[
         if (total > 0) '${(done * 100 / total).floor()}%',
@@ -963,9 +963,13 @@ class DownloadService extends GetxService {
     return t.qualityLabel.isEmpty ? kind : '$kind · ${t.qualityLabel}';
   }
 
+  void _sendNotification(String method, [Object? args]) {
+    if (!HostOs.isWindows) _notify.invokeMethod<void>(method, args);
+  }
+
   /// "Download complete" notification.
   void _notifyFinished(DownloadTask t) {
-    _notify.invokeMethod<void>('finished', {
+    _sendNotification('finished', {
       'id': t.id,
       'title': t.title,
       'thumb': t.thumbnailUrl.isEmpty ? null : t.thumbnailUrl,
