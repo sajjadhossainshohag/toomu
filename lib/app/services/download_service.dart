@@ -749,6 +749,27 @@ class DownloadService extends GetxService {
   /// Deletes leftover temp files/folders that no download in the list owns
   /// any more. Partial data of paused/failed downloads is kept for resume.
   Future<int> cleanTemporaryFiles() async {
+    final stale = await _staleTempPaths();
+    if (stale.isEmpty) return 0;
+    return Isolate.run(() => stale.fold<int>(0, (freed, p) => freed + _deleteSync(p)));
+  }
+
+  /// Bytes [cleanTemporaryFiles] would free.
+  Future<int> leftoverTempBytes() async {
+    final stale = await _staleTempPaths();
+    return Isolate.run(() => stale.fold<int>(0, (sum, p) => sum + _sizeOf(p)));
+  }
+
+  /// Folders the finished downloads are in: Video, Audio and Files.
+  ({String video, String audio, String files}) get folders =>
+      (video: _videoDir.path, audio: _audioDir.path, files: _filesDir.path);
+
+  /// Partial data kept for unfinished downloads (paused, failed, waiting), for resuming.
+  int get unfinishedBytes => tasks
+      .where((t) => t.status.value != DownloadStatus.completed)
+      .fold(0, (sum, t) => sum + t.receivedBytes.value);
+
+  Future<List<String>> _staleTempPaths() async {
     final dirs = [_videoDir, _audioDir, _filesDir, _videoDir.parent].map((d) => d.path).toList();
     final works = [_workRoot, YtDlpService.to.workRoot].where((w) => w.isNotEmpty).toList();
     final found = await Isolate.run(() {
@@ -774,9 +795,7 @@ class DownloadService extends GetxService {
     // Which are in use is checked only now, after the listing: a download
     // added while it ran (e.g. right at start-up) keeps its folder.
     final owned = <String>{for (final t in tasks) ..._tempPathsOf(t)};
-    final stale = [for (final p in found) if (!owned.contains(p)) p];
-    if (stale.isEmpty) return 0;
-    return Isolate.run(() => stale.fold<int>(0, (freed, p) => freed + _deleteSync(p)));
+    return [for (final p in found) if (!owned.contains(p)) p];
   }
 
   // ------------------------------------------------------------------ engine

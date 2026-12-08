@@ -17,6 +17,7 @@ import '../../../widgets/outline_pill.dart';
 import '../../../widgets/top_fade.dart';
 import '../../player/views/widgets/sleep_timer_sheet.dart';
 import '../controllers/settings_controller.dart';
+import 'storage_page.dart';
 
 class SettingsView extends GetView<SettingsController> {
   const SettingsView({this.onBack, super.key});
@@ -142,11 +143,11 @@ class SettingsView extends GetView<SettingsController> {
                         label: 'Private folder',
                         onTap: openPrivateFolder,
                       ),
-                      AppRow(
-                        icon: Icons.cleaning_services_rounded,
-                        tint: ColorConstants.tileFolder,
-                        label: 'Clean temporary files',
-                        onTap: controller.cleanTemporaryFiles,
+                      const AppRow(
+                        icon: Icons.pie_chart_rounded,
+                        tint: ColorConstants.tileStorage,
+                        label: 'Storage',
+                        onTap: StoragePage.open,
                       ),
                     ],
                   ),

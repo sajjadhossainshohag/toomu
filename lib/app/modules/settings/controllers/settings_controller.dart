@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../../../core/utils/formatters.dart';
 import '../../../core/utils/host_os.dart';
 import '../../../core/utils/shell_open.dart';
 import '../../../core/values/app_constants.dart';
@@ -92,15 +91,6 @@ class SettingsController extends GetxController {
   void showFolder() => HostOs.isWindows
       ? unawaited(openInExplorer(downloadFolder))
       : showNoticeDialog(title: 'Download location', message: downloadFolder);
-
-  Future<void> cleanTemporaryFiles() async {
-    final freed = await DownloadService.to.cleanTemporaryFiles();
-    showSnack(
-      freed > 0 ? 'Storage freed' : 'All clean',
-      freed > 0 ? '${Formatters.bytes(freed)} of temporary files removed' : 'No leftover temporary files found',
-      duration: const Duration(seconds: 2),
-    );
-  }
 
   YtDlpService get ytdlp => YtDlpService.to;
   FloatingButtonService get bubble => FloatingButtonService.to;
