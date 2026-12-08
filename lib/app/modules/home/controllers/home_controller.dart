@@ -10,6 +10,7 @@ import '../../../services/ytdlp_service.dart';
 
 import '../../../core/utils/host_os.dart';
 import '../../../core/utils/link_parser.dart';
+import '../../../core/utils/social_post.dart';
 import '../../../data/models/video_item.dart';
 import '../../../data/providers/local_music_provider.dart';
 import '../../../data/providers/local_video_provider.dart';
@@ -249,7 +250,21 @@ class HomeController extends GetxController with WidgetsBindingObserver {
   }
 
   Future<void> _downloadSocial(String url) async {
-    final site = url.contains('instagram.com') ? 'Instagram' : 'Facebook';
+    final site = LinkParser.siteName(url);
+    final format = await showOptionSheet<MediaFormat>(
+      title: 'Download from $site',
+      options: [
+        for (final f in MediaFormat.socialOptions)
+          SheetOption(
+            value: f,
+            label: f.name,
+            subtitle: f.detail,
+            icon: f.kind == DownloadKind.audio ? Icons.music_note_outlined : Icons.movie_outlined,
+          ),
+      ],
+    );
+    if (format == null) return;
+    if (!await confirmNewDownload(url: url, kind: format.kind)) return;
     showSnack(site, 'Getting the video…', duration: const Duration(seconds: 2));
     try {
       final cookies = await DownloadService.webCookies(url);
@@ -259,9 +274,12 @@ class HomeController extends GetxController with WidgetsBindingObserver {
       );
       await DownloadService.to.enqueueStream(
         url: url,
-        title: info.title,
-        // H.264 first: older phones can't decode VP9 in hardware.
-        format: 'bv*[vcodec^=avc1]+ba/b[vcodec^=avc1]/bv*+ba/b',
+        title: socialTitle(info.title, site),
+        format: format.selector,
+        kind: format.kind,
+        extension: format.extension,
+        convert: format.convert,
+        qualityLabel: format.label,
         thumbnailUrl: info.thumbnail ?? '',
         pageUrl: url,
       );
@@ -269,6 +287,10 @@ class HomeController extends GetxController with WidgetsBindingObserver {
       showSnack('Download started', info.title, duration: const Duration(seconds: 2));
     } catch (e) {
       debugPrint('[Download] $site link failed: $e');
+      if (noVideoIn(e)) {
+        showSnack('No video here', 'This $site post has only pictures or text.', duration: const Duration(seconds: 4));
+        return;
+      }
       // Usually a sign-in wall: signing in in the browser gives yt-dlp the cookies it needs.
       showSnack(
         "Can't get this $site video yet",

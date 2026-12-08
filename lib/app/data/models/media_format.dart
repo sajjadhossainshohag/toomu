@@ -208,6 +208,30 @@ class MediaFormat {
     ),
   ];
 
+  /// Posts on Instagram, Facebook, X and the like: the video (H.264 first, older phones can't decode VP9 in
+  /// hardware) or just its sound.
+  static const socialOptions = <MediaFormat>[
+    MediaFormat(
+      kind: DownloadKind.video,
+      label: '',
+      name: 'Video',
+      extension: 'mp4',
+      sizeBytes: 0,
+      detail: 'Best quality (MP4)',
+      selector: 'bv*[vcodec^=avc1]+ba/b[vcodec^=avc1]/bv*+ba/b',
+    ),
+    MediaFormat(
+      kind: DownloadKind.audio,
+      label: 'MP3 192 kbps',
+      name: 'MP3',
+      extension: 'mp3',
+      sizeBytes: 0,
+      detail: 'Audio only, plays everywhere',
+      selector: 'ba/b',
+      convert: 'mp3:192',
+    ),
+  ];
+
   // YouTube's audio is ~130–160 kbps, so 192 already keeps all of it: a 320 kbps MP3 is only bigger.
   static List<MediaFormat> audioOptions(YtInfo info) {
     final audio = info.bestAudio;

@@ -31,24 +31,64 @@ abstract class LinkParser {
 
   static bool isYoutubeLink(String text) => youtubeVideoId(text) != null;
 
+  /// Sites whose posts yt-dlp downloads: a post's link has one of these path parts.
   static const _socialVideoPaths = {
     'instagram.com': {'reel', 'reels', 'p', 'tv'},
     'facebook.com': {'reel', 'videos', 'watch', 'share'},
+    'x.com': {'status'},
+    'twitter.com': {'status'},
+    'threads.net': {'post'},
+    'threads.com': {'post'},
+    'reddit.com': {'comments', 's'},
+    'dailymotion.com': {'video'},
   };
 
+  /// Short-link hosts that are always a video.
+  static const _socialVideoHosts = {'fb.watch', 'v.redd.it', 'dai.ly'};
+
+  static const _siteNames = {
+    'instagram.com': 'Instagram',
+    'facebook.com': 'Facebook',
+    'fb.watch': 'Facebook',
+    'x.com': 'X',
+    'twitter.com': 'X',
+    'threads.net': 'Threads',
+    'threads.com': 'Threads',
+    'reddit.com': 'Reddit',
+    'v.redd.it': 'Reddit',
+    'vimeo.com': 'Vimeo',
+    'dailymotion.com': 'Dailymotion',
+    'dai.ly': 'Dailymotion',
+  };
+
+  static bool _onSite(String host, String site) => host == site || host.endsWith('.$site');
+
+  /// The first link in [text] to a video post on a site yt-dlp downloads (Instagram, Facebook, X, Threads,
+  /// Reddit, Vimeo, Dailymotion).
   static String? socialVideo(String text) {
     for (final m in RegExp(r'https?://\S+', caseSensitive: false).allMatches(text)) {
       final link = m.group(0)!.replaceFirst(RegExp(r'[)\].,!?]+$'), '');
       final uri = Uri.tryParse(link);
       if (uri == null) continue;
       final host = uri.host.toLowerCase();
-      if (host == 'fb.watch') return link;
-      final segments = uri.pathSegments.map((s) => s.toLowerCase());
+      if (_socialVideoHosts.contains(host)) return link;
+      final segments = uri.pathSegments.where((s) => s.isNotEmpty).map((s) => s.toLowerCase()).toList();
+      // vimeo.com/123456789 (and vimeo.com/channels/x/123456789).
+      if (_onSite(host, 'vimeo.com') && segments.any((s) => RegExp(r'^\d{5,}$').hasMatch(s))) return link;
       for (final MapEntry(key: site, value: paths) in _socialVideoPaths.entries) {
-        if ((host == site || host.endsWith('.$site')) && segments.any(paths.contains)) return link;
+        if (_onSite(host, site) && segments.any(paths.contains)) return link;
       }
     }
     return null;
+  }
+
+  /// "Instagram", "X"… for a link from [socialVideo]; "this site" otherwise.
+  static String siteName(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    for (final MapEntry(key: site, value: name) in _siteNames.entries) {
+      if (_onSite(host, site)) return name;
+    }
+    return 'this site';
   }
 
   static final _listId = RegExp(r'^[A-Za-z0-9_-]{2,}$');
