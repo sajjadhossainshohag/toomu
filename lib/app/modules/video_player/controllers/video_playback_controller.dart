@@ -30,15 +30,19 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart' show ClosedCapti
 
 /// What to play: a list (e.g. a folder) and where to start.
 class VideoPlaylist {
-  const VideoPlaylist(this.items, [this.index = 0, this.resolve]) : private = false;
+  const VideoPlaylist(this.items, [this.index = 0, this.resolve, this.startAt]) : private = false;
 
   const VideoPlaylist.private(this.items, this.index)
       : resolve = null,
+        startAt = null,
         private = true;
 
   final List<VideoItem> items;
   final int index;
   final bool private;
+
+  /// Where items[index] starts (e.g. a line found in its subtitles), instead of where it was left.
+  final Duration? startAt;
 
   // Set when items[index] is only a placeholder (title and YouTube id): the player opens at once and looks up
   // the stream itself.
@@ -176,6 +180,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     FrameProbe.watch('player open');
     final args = Get.arguments as VideoPlaylist;
     _resolve = args.resolve;
+    _startAt = args.startAt;
     final rejoined = _session.attach(args, _screenHandler);
     WidgetsBinding.instance.addObserver(this);
 
@@ -227,6 +232,9 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       duration.value = player.state.duration;
       rate.value = player.state.rate;
       _syncPlatform();
+      final at = _startAt;
+      _startAt = null;
+      if (at != null) unawaited(player.seek(at)); // a subtitle line picked in search: jump there
       player.play();
     } else {
       _open();
@@ -371,6 +379,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   // --------------------------------------------------------------- loading
 
   Future<VideoItem> Function()? _resolve;
+  Duration? _startAt;
 
   Future<void> _open() async {
     resumedFrom.value = null;
@@ -401,8 +410,10 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     final resumeAt = saved != null && (total == Duration.zero || saved < total - VideoResumeRepository.margin)
         ? saved
         : null;
+    final startAt = _startAt;
+    _startAt = null; // only for the video it was asked for
     final sw = Stopwatch()..start();
-    await _openWithSubtitles(item, () => _session.openItem(item, play: true, start: resumeAt));
+    await _openWithSubtitles(item, () => _session.openItem(item, play: true, start: startAt ?? resumeAt));
     if (resumeAt != null) {
       resumedFrom.value = resumeAt;
       _resumeTimer?.cancel();
@@ -557,6 +568,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   Future<void> load(VideoPlaylist args) {
     _resolve = args.resolve;
+    _startAt = args.startAt;
     _session.attach(args, _screenHandler);
     return _open();
   }

@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/utils/formatters.dart';
+import '../../../core/utils/library_search.dart';
 import '../../../core/utils/shell_open.dart';
 import '../../../data/models/download_task.dart';
 import '../../../data/models/track.dart';
@@ -43,6 +46,67 @@ class DownloadsController extends GetxController {
   void onInit() {
     super.onInit();
     _clearers = selection.clearOnChange([tab, if (Get.isRegistered<HomeController>()) Get.find<HomeController>().tabIndex]);
+    debounce(query, (_) => _runSearch(), time: const Duration(milliseconds: 200));
+  }
+
+  // ------------------------------------------------------------ search
+
+  /// The search field is open (over the tabs).
+  final searching = false.obs;
+  final query = ''.obs;
+  final hits = <LibraryHit>[].obs;
+  Map<String, List<Cue>> _cues = const {};
+  String _cuesOf = '';
+
+  void openSearch() {
+    selection.clear();
+    searching.value = true;
+    unawaited(_loadCues());
+  }
+
+  void closeSearch() {
+    searching.value = false;
+    query.value = '';
+    hits.clear();
+  }
+
+  /// Subtitle lines of finished videos, read again only when the finished videos changed.
+  Future<void> _loadCues() async {
+    final videos = [
+      for (final t in completed)
+        if (t.kind == DownloadKind.video) (id: t.id, path: t.filePath),
+    ];
+    final key = videos.map((v) => v.id).join(',');
+    if (key == _cuesOf) return;
+    _cuesOf = key;
+    try {
+      _cues = await Isolate.run(() => LibrarySearch.readCues(videos));
+    } catch (e) {
+      debugPrint('[Downloads] subtitles for search: $e');
+    }
+    _runSearch();
+  }
+
+  void _runSearch() {
+    if (!searching.value) return;
+    hits.assignAll(LibrarySearch.search(query.value, tasks.toList(), _cues));
+  }
+
+  /// A search result: a video found by a line said in it starts at that line.
+  Future<void> openHit(LibraryHit hit) async {
+    final t = hit.task;
+    if (t.status.value != DownloadStatus.completed) {
+      toggle(t);
+      return;
+    }
+    if (hit.at == null || t.kind != DownloadKind.video) return open(t);
+    if (!await File(t.filePath).exists()) {
+      showSnack('File missing', 'The file was moved or deleted.');
+      return;
+    }
+    // A moment before the line, so its start isn't cut off.
+    final at = hit.at! > const Duration(seconds: 2) ? hit.at! - const Duration(seconds: 2) : Duration.zero;
+    await _open(t, at: at);
   }
 
   RxList<DownloadTask> get tasks => _service.tasks;
@@ -102,7 +166,7 @@ class DownloadsController extends GetxController {
     }
   }
 
-  Future<void> _open(DownloadTask t) async {
+  Future<void> _open(DownloadTask t, {Duration? at}) async {
     if (t.kind == DownloadKind.audio) {
       final audioTasks = completed
           .where((c) => c.kind == DownloadKind.audio)
@@ -126,6 +190,8 @@ class DownloadsController extends GetxController {
         arguments: VideoPlaylist(
           videos.map((c) => VideoItem.file(c.filePath, title: c.title)).toList(),
           videos.indexOf(t).clamp(0, videos.length - 1),
+          null,
+          at,
         ),
       );
     } else {
