@@ -34,6 +34,18 @@ Future<GetStorage> tempBox(String name, Directory dir) async {
 /// then on the box's queue), so a test that deletes the folder right after
 /// gets "Cannot create file ….bak" from the late flush.
 Future<void> flushBox(GetStorage box) async {
-  await Future<void>.delayed(Duration.zero); // lets the scheduled flush join the queue
-  await box.queue.add(() async {}); // the queue runs jobs in order
+  // Work still ending (a download's last save after a pause, say) can write once more after a flush; its save
+  // would then hit the deleted folder (PathNotFoundException on the box's .bak). Flush until the box is quiet.
+  var wrote = true;
+  final stop = box.listen(() => wrote = true);
+  try {
+    for (var i = 0; i < 20 && wrote; i++) {
+      wrote = false;
+      await Future<void>.delayed(Duration.zero); // lets the scheduled flush join the queue
+      await box.queue.add(() async {}); // the queue runs jobs in order
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+  } finally {
+    stop();
+  }
 }
