@@ -713,11 +713,13 @@ class MainActivity : AudioServiceFragmentActivity() {
             )?.use { c ->
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
+                    // Only media: the system's delete request takes no other kind (and other apps' non-media
+                    // files aren't visible to Toomu anyway).
                     val collection = when (c.getInt(1)) {
                         MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                         MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-                        else -> files
-                    }
+                        else -> null
+                    } ?: continue
                     found += ContentUris.withAppendedId(collection, id)
                 }
             }

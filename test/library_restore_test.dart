@@ -82,4 +82,22 @@ void main() {
     await h.service.cleanTemporaryFiles();
     expect(File('${h.root}/.probe-123-456').existsSync(), isFalse);
   });
+
+  test('an app updated with an emptied list keeps it empty: cleared downloads do not come back', () async {
+    file('Video/Cleared.mp4');
+    await h.downloads.write('download_tasks', <Object>[]); // what an older version saved after "Clear completed"
+    await h.downloads.remove(DownloadService.libraryRestoredKey);
+    await h.start();
+    await h.service.restoreLibrary();
+    expect(h.service.tasks, isEmpty);
+  });
+
+  test('a new install that downloads before it may read the old files still gets them after a restart', () async {
+    await h.service.saveBytes(bytes: [1, 2], fileName: 'New.mp4'); // a list is saved now
+    file('Video/Old.mp4');
+    await h.downloads.write(DownloadService.libraryRestoredKey, false); // the new install couldn't read them yet
+    await h.start();
+    // h.start() already ran the restore once it could read (on this host it always can).
+    expect(h.service.tasks.map((t) => t.title), ['New', 'Old']);
+  });
 }

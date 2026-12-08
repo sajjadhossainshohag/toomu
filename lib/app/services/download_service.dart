@@ -146,9 +146,12 @@ class DownloadService extends GetxService {
 
     final saved = _repo.load();
     tasks.assignAll(saved);
-    // An app updated from a version without the restore keeps its own list: files the user took off it stay off.
-    if (saved.isNotEmpty && StorageService.downloads.read<bool>(libraryRestoredKey) != true) {
-      await StorageService.downloads.write(libraryRestoredKey, true);
+    // An app updated from a version without the restore keeps its own list, even an emptied one: files the user
+    // took off it stay off. Only a new install (no list saved at all) looks for files left by an earlier one.
+    // false = still to do (kept until the files can be read, across restarts and new downloads).
+    if (StorageService.downloads.read<bool>(libraryRestoredKey) == null) {
+      final hadList = StorageService.downloads.read<Object>(AppConstants.kDownloadTasks) != null;
+      await StorageService.downloads.write(libraryRestoredKey, hadList);
     }
     if (saved.any((t) => t.error.value == networkWaitText)) _watchNetwork();
     for (final t in saved) {
@@ -186,7 +189,8 @@ class DownloadService extends GetxService {
 
   String get downloadRoot => _videoDir.parent.path;
 
-  /// Set once the files already in the download folders were added to the list (or found to be none).
+  /// true once the files already in the download folders were added to the list (or found to be none), or for an
+  /// app updated from a version before this; false while a new install still has to look.
   static const libraryRestoredKey = 'library_restored';
   Future<int>? _restoring;
 
