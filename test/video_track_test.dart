@@ -50,4 +50,25 @@ void main() {
     s.setVideoEnabled(true);
     expect(sent, [false, true]);
   });
+
+  testWidgets('audio only keeps the picture off when the player is seen again, until it is turned off', (tester) async {
+    final (s, sent) = await session(tester);
+    s.setAudioOnly(true);
+    expect(sent, [false]);
+    s.setVideoEnabled(false); // to the background
+    s.setVideoEnabled(true); // back in the player
+    expect(sent, [false], reason: 'still audio only');
+    s.setAudioOnly(false);
+    expect(sent, [false, true]);
+  });
+
+  testWidgets('turning audio only off in the background leaves the picture off until the player is seen', (tester) async {
+    final (s, sent) = await session(tester);
+    s.setAudioOnly(true);
+    s.setVideoEnabled(false);
+    s.setAudioOnly(false); // from the mini bar's player, say
+    expect(sent, [false]);
+    s.setVideoEnabled(true);
+    expect(sent, [false, true]);
+  });
 }

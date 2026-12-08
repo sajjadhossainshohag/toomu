@@ -904,19 +904,35 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     _syncPlatform(); // new aspect for PiP
   }
 
+  RxBool get audioOnly => _session.audioOnly;
+
+  /// The Audio menu: audio only (no picture) on or off, and the audio track when there are several.
   Future<void> pickAudioTrack() async {
     _hideTimer?.cancel();
     final tracks = player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
-    if (tracks.isEmpty) {
-      showSnack('Audio', 'This video has a single audio track.', duration: const Duration(seconds: 2));
-      return;
-    }
-    final picked = await showOptionSheet<AudioTrack>(
-      title: 'Audio track',
-      selected: player.state.track.audio,
-      options: [for (final t in tracks) SheetOption(value: t, label: _trackLabel(t.title, t.language, t.id))],
+    const listen = 'audio-only';
+    final picked = await showOptionSheet<Object>(
+      title: 'Audio',
+      selected: tracks.isEmpty ? null : player.state.track.audio,
+      options: [
+        SheetOption<Object>(
+          value: listen,
+          label: audioOnly.value ? 'Show the video again' : 'Audio only',
+          subtitle: audioOnly.value
+              ? null
+              : current.isStream
+                  ? 'No picture: saves battery and data'
+                  : 'No picture: saves battery',
+          icon: audioOnly.value ? Icons.videocam_rounded : Icons.headphones_rounded,
+        ),
+        for (final t in tracks) SheetOption<Object>(value: t, label: _trackLabel(t.title, t.language, t.id)),
+      ],
     );
-    if (picked != null) await player.setAudioTrack(picked);
+    if (picked == listen) {
+      _session.setAudioOnly(!audioOnly.value);
+    } else if (picked is AudioTrack) {
+      await player.setAudioTrack(picked);
+    }
     _scheduleHide();
   }
 

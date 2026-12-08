@@ -124,7 +124,7 @@ class VideoSessionService extends GetxService {
       minimized.value = false;
     });
     if (same) {
-      setVideoEnabled(true);
+      setVideoEnabled(true); // still audio only if that was chosen
       return true;
     }
 
@@ -136,6 +136,7 @@ class VideoSessionService extends GetxService {
     _ensurePlayer();
     _active = true;
     // Choices from the last video don't carry over (mpv keeps them).
+    audioOnly.value = false;
     setVideoEnabled(true);
     player.setRate(1.0);
     player.setAudioTrack(AudioTrack.auto());
@@ -248,9 +249,28 @@ class VideoSessionService extends GetxService {
   @visibleForTesting
   void Function(bool on)? debugVideoTrack;
 
+  /// Audio only, chosen in the player's Audio menu: no video decoded or, for streams with separate audio
+  /// (YouTube), downloaded, even with the player open. Saves battery and data; lasts until turned off or
+  /// another video is opened.
+  final audioOnly = false.obs;
+
+  /// Whether the player would show video now (it's visible); [audioOnly] still keeps it off.
+  bool _videoWanted = true;
+
+  void setAudioOnly(bool on) {
+    audioOnly.value = on;
+    _applyVideo();
+  }
+
   /// Turns video decoding off while nobody can see it (background play)
-  /// and back on when the player is visible again.
+  /// and back on when the player is visible again (unless [audioOnly]).
   void setVideoEnabled(bool on) {
+    _videoWanted = on;
+    _applyVideo();
+  }
+
+  void _applyVideo() {
+    final on = _videoWanted && !audioOnly.value;
     if (!_active || _videoOff == !on) return;
     _videoOff = !on;
     final debug = debugVideoTrack;

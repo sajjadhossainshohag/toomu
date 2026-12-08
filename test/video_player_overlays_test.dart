@@ -293,4 +293,13 @@ void main() {
     expect(StreamQuality.menuLabels([q('1080p60'), q('720p60'), q('480p')]), ['1080p', '720p', '480p']);
     expect(StreamQuality.menuLabels([q('1080p60'), q('1080p30'), q('720p')]), ['1080p60', '1080p30', '720p']);
   });
+
+  testWidgets('audio only shows a headphones sign instead of a black video', (tester) async {
+    await open(tester);
+    expect(find.text('Audio only'), findsNothing);
+    VideoSessionService.to.audioOnly.value = true;
+    await tester.pump();
+    expect(find.text('Audio only'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

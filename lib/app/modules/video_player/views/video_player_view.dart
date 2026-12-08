@@ -138,6 +138,9 @@ class VideoPlayerView extends GetView<VideoPlaybackController> {
               ),
       ),
 
+      // Audio only: the video's picture (or a headphones sign) instead of a black screen.
+      const _AudioOnlyCover(),
+
       // Everything below is hidden in picture-in-picture.
       Obx(
         () => controller.inPip.value
@@ -547,6 +550,45 @@ class _SeekBarState extends State<_SeekBar> with SingleTickerProviderStateMixin 
       );
     });
   }
+}
+
+/// Shown over the (stopped) video while it plays as audio only.
+class _AudioOnlyCover extends GetView<VideoPlaybackController> {
+  const _AudioOnlyCover();
+
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    if (!controller.audioOnly.value || controller.items.isEmpty) return const SizedBox.shrink();
+    final art = controller.current.thumbnailUrl;
+    return IgnorePointer(
+      child: ColoredBox(
+        color: ColorConstants.black,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (art != null)
+              Opacity(
+                opacity: 0.35,
+                child: Image.network(art, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+              ),
+            const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(Icons.headphones_rounded, color: Colors.white70, size: 44),
+                  SizedBox(height: 8),
+                  Text(
+                    'Audio only',
+                    style: TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  });
 }
 
 /// The seek bar's track with a small gap where each chapter starts, like YouTube's.
