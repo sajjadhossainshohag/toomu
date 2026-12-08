@@ -4,6 +4,7 @@
 //               signature): the same crash again only bumps its count, last version and device.
 //               Private: read them in the Cloudflare dashboard (D1 → toomu-usage → Console), e.g.
 //               SELECT sig, title, count, last_version, last_seen FROM crashes ORDER BY last_seen DESC
+//               Also "Report this site" from the app's browser (kind `site`): a page with no video found.
 // POST /ping    the app's once-a-day "used today" ping, with no ID of any kind: just the platform,
 //               the version, the OS version, the phone model and whether it's its first ping
 //               this week / month. Counted in D1, so
@@ -20,7 +21,12 @@
 
 const MAX_BODY = 32 * 1024;
 const PER_IP_PER_HOUR = 20;
-const KINDS = { flutter: 'Flutter error', dart: 'Uncaught Dart error', native: 'Android crash (Kotlin/Java)' };
+const KINDS = {
+  flutter: 'Flutter error',
+  dart: 'Uncaught Dart error',
+  native: 'Android crash (Kotlin/Java)',
+  site: 'Site with no video found (reported by a user)',
+};
 const PLATFORMS = ['android', 'windows'];
 
 export default {
@@ -111,7 +117,8 @@ export function errorType(message) {
 }
 
 export async function signature(r) {
-  const basis = [r.kind, errorType(r.message), ...keyFrames(r.stack)].join('\n');
+  // A site report has no stack: its page (in the message) tells reports apart.
+  const basis = r.kind === 'site' ? ['site', title(r)].join('\n') : [r.kind, errorType(r.message), ...keyFrames(r.stack)].join('\n');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(basis));
   return [...new Uint8Array(digest)].slice(0, 5).map((b) => b.toString(16).padStart(2, '0')).join('');
 }

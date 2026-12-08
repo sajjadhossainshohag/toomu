@@ -210,3 +210,14 @@ test('stats show users by phone model and Android version, today and this month'
   assert.deepEqual(s.devices.map((d) => d.name), ['Samsung SM-S918B', 'Xiaomi 2201117TG', 'Unknown']);
   assert.deepEqual(s.osVersions.find((o) => o.name === 'Android 14'), { name: 'Android 14', platform: 'android', today: 2, month: 1 });
 });
+
+test('"Report this site" reports are kept one row per page, with no stack needed', async () => {
+  const e = { ...env, DB: fakeD1() };
+  const site = (page) => report({ kind: 'site', message: `No video found on ${page}`, stack: 'found: 0, protected: 0' });
+  assert.equal((await post(site('example.com/watch/1'), undefined, e)).status, 200);
+  assert.equal((await post(site('other.org/v'), undefined, e)).status, 200);
+  const again = await post(site('example.com/watch/1'), undefined, e);
+  assert.equal((await again.json()).duplicate, true);
+  assert.equal(e.DB.crashes.size, 2);
+  assert.ok([...e.DB.crashes.values()].every((r) => r.kind === 'site'));
+});

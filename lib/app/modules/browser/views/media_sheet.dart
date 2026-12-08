@@ -12,8 +12,11 @@ import '../../../data/models/media_format.dart';
 import '../../../data/models/yt_info.dart';
 import '../../../widgets/gradient_pill.dart';
 import '../../../widgets/option_sheet.dart';
+import '../../../services/crash_report_service.dart';
+import '../../../widgets/app_snackbar.dart';
 import '../../../widgets/track_artwork.dart';
 import '../controllers/browser_controller.dart';
+import '../media_help.dart';
 
 Future<void> showMediaSheet(BrowserController c) =>
     Get.bottomSheet<void>(_MediaSheet(controller: c), isScrollControlled: true);
@@ -32,6 +35,30 @@ class _MediaSheetState extends State<_MediaSheet> {
 
   bool _audioTab = false;
   bool _selecting = false;
+  bool _reported = false;
+  bool _reporting = false;
+
+  Future<void> _report() async {
+    setState(() => _reporting = true);
+    final items = c.capture.items;
+    final sent = await CrashReportService.to.reportSite(
+      page: MediaHelp.reportedPage(c.url.value),
+      details: [
+        'caught: ${items.length}, protected: ${items.where((m) => m.protected).length}',
+        'deep search: ${c.searchError.value ?? (HostOs.hasYtDlp ? 'not run or nothing' : 'not available')}',
+      ].join('\n'),
+    );
+    if (!mounted) return;
+    setState(() {
+      _reporting = false;
+      _reported = sent;
+    });
+    showSnack(
+      sent ? 'Thanks, site reported' : "Couldn't send the report",
+      sent ? 'Support for it may come in an update.' : 'Check your connection and try again.',
+      duration: const Duration(seconds: 3),
+    );
+  }
   final Set<CapturedMedia> _selected = {};
 
   @override
@@ -115,15 +142,27 @@ class _MediaSheetState extends State<_MediaSheet> {
                       onSelect: (v) => setState(() => v ? _selected.add(m) : _selected.remove(m)),
                     ),
                   if (page != null) _PageResultTile(info: page, controller: c),
-                  if (list.isEmpty && page == null && !searching)
-                    Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20 * scale),
-                      child: Text(
-                        'No video or audio found yet. Start playing the video on the page.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 14 * scale, color: ink.withValues(alpha: 0.6)),
+                  if (page == null && !searching)
+                    if (MediaHelp.explain(pageUrl: c.url.value, items: all, searchError: error) case final help?)
+                      _HelpBox(
+                        help: help,
+                        // Never from an incognito tab: its pages aren't to leave a trace.
+                        onReport: !help.canReport || c.incognito || _reported || !CrashReportService.enabled
+                            ? null
+                            : _reporting
+                            ? () {}
+                            : _report,
+                        reporting: _reporting,
+                      )
+                    else if (list.isEmpty)
+                      Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20 * scale),
+                        child: Text(
+                          'No video or audio found yet. Start playing the video on the page.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 14 * scale, color: ink.withValues(alpha: 0.6)),
+                        ),
                       ),
-                    ),
                 ],
               ),
             ),
@@ -180,6 +219,63 @@ class _MediaSheetState extends State<_MediaSheet> {
   }
 
   static bool _downloadable(CapturedMedia m) => !m.protected;
+}
+
+/// Why nothing can be downloaded here, and a way to tell the developer about the site.
+class _HelpBox extends StatelessWidget {
+  const _HelpBox({required this.help, required this.onReport, required this.reporting});
+
+  final MediaHelp help;
+  final VoidCallback? onReport;
+  final bool reporting;
+
+  @override
+  Widget build(BuildContext context) {
+    final double scale = context.scale;
+    final Color ink = ColorConstants.textOn(context.isDark);
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: 12 * scale, horizontal: 4 * scale),
+      child: Column(
+        children: <Widget>[
+          Icon(
+            help.canReport ? Icons.search_off_rounded : Icons.lock_outline_rounded,
+            size: 30 * scale,
+            color: ink.withValues(alpha: 0.5),
+          ),
+          SizedBox(height: 8 * scale),
+          Text(
+            help.title,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 15 * scale, fontWeight: FontWeight.w600, color: ink),
+          ),
+          SizedBox(height: 6 * scale),
+          Text(
+            help.message,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13 * scale, height: 1.35, color: ink.withValues(alpha: 0.65)),
+          ),
+          if (onReport != null)
+            TextButton.icon(
+              onPressed: onReport,
+              icon: reporting
+                  ? SizedBox(
+                      width: 16 * scale,
+                      height: 16 * scale,
+                      child: const CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.flag_outlined),
+              label: const Text('Report this site'),
+            ),
+          if (onReport != null)
+            Text(
+              "Sends only the page's address (without anything after ?), so support for it can be added.",
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11 * scale, color: ink.withValues(alpha: 0.45)),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _MediaTile extends StatelessWidget {

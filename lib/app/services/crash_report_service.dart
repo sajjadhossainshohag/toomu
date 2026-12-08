@@ -148,6 +148,19 @@ class CrashReporter {
     return count;
   }
 
+  /// A page where the user found no video to download, sent when they tap "Report this site": [page] is the
+  /// site and path only. The relay keeps one row per page. True when it got through.
+  Future<bool> sendSiteReport({required String page, required String details}) async {
+    final base = {'platform': platform, 'version': version, 'build': build, 'os': os, 'device': device};
+    final message = 'No video found on $page';
+    var status = await _post({...base, 'kind': 'site', 'message': message, 'stack': details});
+    // A relay from before site reports refuses the kind: sent as an error it already knows, still one row per page.
+    if (status == 400) {
+      status = await _post({...base, 'kind': 'dart', 'message': 'SiteReport: $message', 'stack': '#0 site $page\n$details'});
+    }
+    return status != null && status < 300;
+  }
+
   Future<int?> _post(Map<String, dynamic> body) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
@@ -262,6 +275,13 @@ class CrashReportService extends GetxService {
     await storage.write(_sentKey, {'version': reporter.version, 'keys': sent.take(100).toList()});
     if (count > 0) debugPrint('[Crash] sent $count report${count == 1 ? '' : 's'}');
     return count;
+  }
+
+  /// "Report this site" from the browser's media sheet. False when it couldn't be sent (offline, or a
+  /// build that doesn't report).
+  Future<bool> reportSite({required String page, required String details}) async {
+    if (!enabled) return false;
+    return reporter.sendSiteReport(page: page, details: CrashReporter.scrub(details));
   }
 
   @override
