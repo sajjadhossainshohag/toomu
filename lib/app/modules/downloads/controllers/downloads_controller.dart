@@ -9,6 +9,7 @@ import '../../../core/utils/shell_open.dart';
 import '../../../data/models/download_task.dart';
 import '../../../data/models/track.dart';
 import '../../../data/models/video_item.dart';
+import '../../../data/providers/local_video_provider.dart';
 import '../../../routes/app_pages.dart';
 import '../../browser/controllers/browser_session.dart';
 import '../../home/controllers/home_controller.dart';
@@ -187,9 +188,10 @@ class DownloadsController extends GetxController {
     final finished = list.where((t) => t.status.value == DownloadStatus.completed).toList();
     final unfinished = list.where((t) => !finished.contains(t)).toList();
     // Partial files are always cleaned; only finished files are optional.
-    final freed = await _service.removeMany(unfinished, deleteFiles: true) +
-        await _service.removeMany(finished, deleteFiles: choice);
     if (choice) await VideoSessionService.to.stopIfPlaying(finished.map((t) => t.filePath));
+    final freed = await _service.removeMany(unfinished, deleteFiles: true) +
+        await _service.removeMany(finished, deleteFiles: choice) +
+        (choice ? await _deleteKept(finished) : 0);
     if (list.length == 1) {
       _reportFreed(freed, fallback: 'Removed from downloads');
     } else {
@@ -240,9 +242,10 @@ class DownloadsController extends GetxController {
       deleteFilesByDefault: false,
     );
     if (choice == null) return;
+    final done = completed;
     final freed = await _service.clearCompleted(
       deleteFiles: choice.deleteFiles,
-    );
+    ) + (choice.deleteFiles ? await _deleteKept(done) : 0);
     _reportFreed(freed, fallback: 'History cleared');
   }
 
@@ -250,6 +253,24 @@ class DownloadsController extends GetxController {
   Future<void> cleanTemporaryFiles() async {
     final freed = await _service.cleanTemporaryFiles();
     _reportFreed(freed, fallback: 'No temporary files to clean');
+  }
+
+  /// Files still there after a delete belong to an earlier install of Toomu (Android 11+): MediaStore deletes
+  /// them once the user allows it. Returns the bytes freed.
+  Future<int> _deleteKept(List<DownloadTask> list) async {
+    if (!Platform.isAndroid) return 0;
+    final left = <String, int>{};
+    for (final t in list) {
+      final st = await FileStat.stat(t.filePath);
+      if (st.type != FileSystemEntityType.notFound) left[t.filePath] = st.size;
+    }
+    if (left.isEmpty || !await LocalVideoProvider.deletePaths(left.keys.toList())) return 0;
+    var freed = 0;
+    for (final MapEntry(key: path, value: size) in left.entries) {
+      if (!await File(path).exists()) freed += size;
+    }
+    if (freed > 0) reloadLibraries();
+    return freed;
   }
 
   void _reportFreed(int bytes, {required String fallback}) {

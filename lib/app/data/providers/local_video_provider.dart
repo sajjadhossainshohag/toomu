@@ -25,6 +25,17 @@ class LocalVideoProvider {
     }
     return (await _channel.invokeMethod<bool>('delete', {'ids': ids, 'kind': 'video'})) ?? false;
   }
+
+  /// Android: deletes files Toomu may not own (kept from an earlier install) through MediaStore, which asks
+  /// the user once for all of them. True when they're gone.
+  static Future<bool> deletePaths(List<String> paths) async {
+    if (!Platform.isAndroid || paths.isEmpty) return false;
+    try {
+      return (await _channel.invokeMethod<bool>('deletePaths', {'paths': paths})) ?? false;
+    } on PlatformException {
+      return false;
+    }
+  }
 }
 
 /// In-memory cache of video thumbnails so scrolling doesn't re-decode.

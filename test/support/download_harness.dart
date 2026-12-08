@@ -251,7 +251,10 @@ class DownloadHarness {
   Future<DownloadService> start() async {
     if (Get.isRegistered<DownloadService>()) Get.delete<DownloadService>(force: true);
     // <DownloadService> spelled out: in an async function the type would be FutureOr<DownloadService>.
-    return service = Get.put<DownloadService>(await DownloadService().init());
+    service = Get.put<DownloadService>(await DownloadService().init());
+    // The start-up look for files left by an earlier install ends before the test writes any.
+    await service.restoreLibrary();
+    return service;
   }
 
   Future<void> tearDown() async {

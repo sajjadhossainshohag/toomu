@@ -655,6 +655,17 @@ class MainActivity : AudioServiceFragmentActivity() {
                         result,
                     )
                 }
+                "deletePaths" -> {
+                    val paths = call.argument<List<String>>("paths")
+                    if (paths.isNullOrEmpty()) result.error("ARG", "paths are required", null)
+                    else io.execute {
+                        val uris = runCatching { mediaUrisOf(paths) }.getOrDefault(emptyList())
+                        main.post {
+                            if (uris.isEmpty()) result.success(false)
+                            else deleteUris(uris, result)
+                        }
+                    }
+                }
                 "videos" -> runAsync(result) { queryVideos() }
                 "videoThumb" -> {
                     val id = (call.argument<Number>("id"))?.toLong()
@@ -681,7 +692,40 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var askedUri: Uri? = null
     private val deleteBlocked = mutableListOf<Uri>() // kept across Android 10's one-file-at-a-time dialogs
 
-    private fun deleteMedia(ids: List<Long>, collection: Uri, result: MethodChannel.Result) {
+    private fun deleteMedia(ids: List<Long>, collection: Uri, result: MethodChannel.Result) =
+        deleteUris(ids.map { ContentUris.withAppendedId(collection, it) }, result)
+
+    /**
+     * MediaStore items of files by path: downloads kept from an earlier install belong to that install,
+     * so Toomu can only delete them through MediaStore (with the user's OK).
+     */
+    private fun mediaUrisOf(paths: List<String>): List<Uri> {
+        val files = MediaStore.Files.getContentUri("external")
+        val found = mutableListOf<Uri>()
+        for (chunk in paths.chunked(50)) {
+            val where = "${MediaStore.Files.FileColumns.DATA} IN (${chunk.joinToString(",") { "?" }})"
+            contentResolver.query(
+                files,
+                arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE),
+                where,
+                chunk.toTypedArray(),
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val collection = when (c.getInt(1)) {
+                        MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                        else -> files
+                    }
+                    found += ContentUris.withAppendedId(collection, id)
+                }
+            }
+        }
+        return found
+    }
+
+    private fun deleteUris(uris: List<Uri>, result: MethodChannel.Result) {
         if (pendingDelete != null) {
             result.error("BUSY", "Another delete is waiting for confirmation", null)
             return
@@ -689,7 +733,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         pendingDelete = result
         deleteQueue.clear()
         deleteBlocked.clear()
-        ids.mapTo(deleteQueue) { ContentUris.withAppendedId(collection, it) }
+        deleteQueue.addAll(uris)
         continueDelete()
     }
 

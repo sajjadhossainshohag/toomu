@@ -12,11 +12,23 @@ class PermissionService extends GetxService {
 
   int get _sdkInt => DeviceProfile.androidSdk;
 
+  /// Bumped each time read access to the device's videos or music is granted.
+  final mediaGrants = 0.obs;
+
+  /// Whether the device's videos or music can be read now (nothing is asked).
+  Future<bool> canReadMedia() async {
+    if (!Platform.isAndroid) return true;
+    if (_sdkInt < 33) return Permission.storage.isGranted;
+    return await Permission.videos.isGranted || await Permission.audio.isGranted;
+  }
+
   /// Read access to the device music library.
   Future<bool> requestAudio() async {
     if (!Platform.isAndroid) return true;
     final permission = _sdkInt >= 33 ? Permission.audio : Permission.storage;
-    return (await permission.request()).isGranted;
+    final granted = (await permission.request()).isGranted;
+    if (granted) mediaGrants.value++;
+    return granted;
   }
 
   /// Read access to the device's videos.
@@ -24,7 +36,9 @@ class PermissionService extends GetxService {
     if (!Platform.isAndroid) return true;
     final permission = _sdkInt >= 33 ? Permission.videos : Permission.storage;
     final status = await permission.request();
-    return status.isGranted || status.isLimited; // limited: Android 14+ "Select videos"
+    final granted = status.isGranted || status.isLimited; // limited: Android 14+ "Select videos"
+    if (granted) mediaGrants.value++;
+    return granted;
   }
 
   /// Write access to the public Download folder. Android 10+ (scoped

@@ -146,6 +146,10 @@ class DownloadService extends GetxService {
 
     final saved = _repo.load();
     tasks.assignAll(saved);
+    // An app updated from a version without the restore keeps its own list: files the user took off it stay off.
+    if (saved.isNotEmpty && StorageService.downloads.read<bool>(libraryRestoredKey) != true) {
+      await StorageService.downloads.write(libraryRestoredKey, true);
+    }
     if (saved.any((t) => t.error.value == networkWaitText)) _watchNetwork();
     for (final t in saved) {
       // Anything interrupted by an app kill becomes paused; user resumes.
@@ -169,6 +173,9 @@ class DownloadService extends GetxService {
     );
 
     ever(SettingsService.to.maxConcurrentDownloads, (_) => _pump());
+    unawaited(restoreLibrary());
+    // After a reinstall Android shows the old files only once the media permission is granted again.
+    ever(PermissionService.to.mediaGrants, (_) => restoreLibrary());
     _notify.setMethodCallHandler((call) async {
       if (call.method == 'action' && call.arguments is String) {
         _onNotificationAction(call.arguments as String);
@@ -178,6 +185,99 @@ class DownloadService extends GetxService {
   }
 
   String get downloadRoot => _videoDir.parent.path;
+
+  /// Set once the files already in the download folders were added to the list (or found to be none).
+  static const libraryRestoredKey = 'library_restored';
+  Future<int>? _restoring;
+
+  /// Downloads outlive the app (Download/Toomu, Downloads\Toomu); its list doesn't. After a reinstall the
+  /// finished files found there come back as completed downloads, once.
+  Future<int> restoreLibrary() => _restoring ??= _restoreLibrary().whenComplete(() => _restoring = null);
+
+  Future<int> _restoreLibrary() async {
+    final store = StorageService.downloads;
+    if (store.read<bool>(libraryRestoredKey) == true) return 0;
+    try {
+      final dirs = {
+        _videoDir.path: DownloadKind.video,
+        _audioDir.path: DownloadKind.audio,
+        _filesDir.path: DownloadKind.file,
+      };
+      final found = await Isolate.run(() => findLibraryFiles(dirs));
+      final known = {for (final t in tasks) t.filePath};
+      final fresh = [for (final f in found) if (!known.contains(f.path)) f];
+      if (fresh.isEmpty && !await PermissionService.to.canReadMedia()) return 0; // maybe hidden: try after a grant
+      tasks.addAll([for (final f in fresh) restoredTask(f)]);
+      await store.write(libraryRestoredKey, true);
+      if (fresh.isNotEmpty) {
+        debugPrint('[Downloads] restored ${fresh.length} files found in ${downloadRoot.split('/').last}');
+        await _persist();
+      }
+      return fresh.length;
+    } catch (e) {
+      debugPrint('[Downloads] library restore failed: $e');
+      return 0;
+    }
+  }
+
+  /// Finished files in the download folders, newest first: media in Video and Audio, anything in Files;
+  /// never hidden, partial or subtitle files.
+  @visibleForTesting
+  static List<({String path, DownloadKind kind, int size, DateTime modified})> findLibraryFiles(
+    Map<String, DownloadKind> dirs,
+  ) {
+    const skip = {'part', 'ytdl', 'aria2', 'srt', 'vtt', 'ass', 'ssa', 'lrc', 'tmp', 'temp'};
+    final out = <({String path, DownloadKind kind, int size, DateTime modified})>[];
+    for (final MapEntry(key: dir, value: folderKind) in dirs.entries) {
+      final d = Directory(dir);
+      if (!d.existsSync()) continue;
+      for (final e in d.listSync(followLinks: false).whereType<File>()) {
+        final name = e.uri.pathSegments.last;
+        if (name.startsWith('.')) continue;
+        final dot = name.lastIndexOf('.');
+        final ext = dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
+        if (skip.contains(ext) || name.contains('.part')) continue;
+        final kind = _kindOf(ext);
+        if (folderKind != DownloadKind.file && kind != folderKind) continue;
+        try {
+          final st = e.statSync();
+          if (st.size <= 0) continue;
+          out.add((path: e.path, kind: kind, size: st.size, modified: st.modified));
+        } catch (_) {}
+      }
+    }
+    out.sort((a, b) => b.modified.compareTo(a.modified));
+    return out;
+  }
+
+  static final _qualitySuffix = RegExp(r' \((\d{3,4}p\d{0,2}(?: HDR)?|MP3 \d+ kbps|M4A)\)$');
+  static final _copySuffix = RegExp(r' \(\d{1,3}\)$');
+
+  /// A file found in the download folders as a finished download: its name (without
+  /// the " (720p)" Toomu adds) is the title.
+  @visibleForTesting
+  static DownloadTask restoredTask(({String path, DownloadKind kind, int size, DateTime modified}) f) {
+    final name = f.path.split('/').last;
+    final dot = name.lastIndexOf('.');
+    final ext = dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
+    var base = dot > 0 ? name.substring(0, dot) : name;
+    base = base.replaceFirst(_copySuffix, '');
+    final quality = _qualitySuffix.firstMatch(base)?.group(1);
+    if (quality != null) base = base.substring(0, base.length - quality.length - 3);
+    return DownloadTask(
+      id: 'restored-${f.path.hashCode.toUnsigned(32)}-${f.modified.microsecondsSinceEpoch}',
+      source: DownloadSource.direct,
+      title: base.trim().isEmpty ? name : base.trim(),
+      kind: f.kind,
+      extension: ext,
+      qualityLabel: quality ?? ext.toUpperCase(),
+      filePath: f.path,
+      createdAt: f.modified,
+      totalBytes: f.size,
+      receivedBytes: f.size,
+      status: DownloadStatus.completed,
+    );
+  }
 
   Future<void> _useRoot(Directory root) async {
     _videoDir = await Directory('${root.path}/Video').create(recursive: true);
@@ -626,7 +726,8 @@ class DownloadService extends GetxService {
           name.endsWith('.chunks') ||
           name.endsWith('.ytdl') ||
           name.startsWith('.merging_') ||
-          name == '.probe';
+          name == '.probe' ||
+          name.startsWith('.probe-');
       List<FileSystemEntity> list(String dir) =>
           Directory(dir).existsSync() ? Directory(dir).listSync(followLinks: false) : const [];
       return [
@@ -2049,7 +2150,10 @@ class DownloadService extends GetxService {
       final public = Directory(_publicRoot);
       try {
         await public.create(recursive: true);
-        final probe = File('${public.path}/.probe');
+        // A name of its own each time: a probe left by an uninstalled copy of Toomu can't be opened again
+        // (it belongs to that copy), and failing here would put downloads in the app's folder, which
+        // Android deletes with the app.
+        final probe = File('${public.path}/.probe-$pid-${DateTime.now().microsecondsSinceEpoch}');
         await probe.writeAsString('ok');
         await probe.delete();
         return public;
