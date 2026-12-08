@@ -27,6 +27,7 @@ import 'live_seek.dart';
 import 'watch_details_controller.dart';
 import '../../../core/utils/subtitles.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' show ClosedCaptionTrackInfo;
+import '../../../core/utils/chapters.dart';
 
 /// What to play: a list (e.g. a folder) and where to start.
 class VideoPlaylist {
@@ -123,6 +124,60 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   /// Shown for a few seconds after resuming ("Resumed from 12:30").
   final resumedFrom = Rxn<Duration>();
 
+  /// The video's chapters: from the file itself (mpv reads MKV/MP4 chapters), or for YouTube from its
+  /// description. Empty when it has none.
+  final chapters = <Chapter>[].obs;
+  String? _chaptersFor;
+  String? _chaptersReadFor;
+
+  /// The chapter at [at] (the playing position by default), or null.
+  Chapter? chapterAt([Duration? at]) {
+    final i = Chapters.indexAt(chapters, at ?? position.value);
+    return i < 0 ? null : chapters[i];
+  }
+
+  /// From the watch page once it knows the video's description: used unless the file has its own chapters.
+  void offerChapters(String youtubeId, List<Chapter> list) {
+    if (items.isEmpty || current.youtubeId != youtubeId || list.isEmpty) return;
+    if (chapters.isNotEmpty && _chaptersFor == current.resumeKey) return;
+    _chaptersFor = current.resumeKey;
+    chapters.assignAll(list);
+  }
+
+  /// Chapters stored in the file (mpv's chapter-list), once the file is open.
+  Future<void> _readFileChapters() async {
+    final mpv = player.platform;
+    if (mpv is! NativePlayer || items.isEmpty) return;
+    final key = current.resumeKey;
+    if (_chaptersFor == key || _chaptersReadFor == key) return;
+    _chaptersReadFor = key;
+    try {
+      final count = int.tryParse(await mpv.getProperty('chapter-list/count')) ?? 0;
+      final list = <Chapter>[];
+      for (var i = 0; i < count && i < 500; i++) {
+        final t = double.tryParse(await mpv.getProperty('chapter-list/$i/time'));
+        if (t == null) continue;
+        final title = (await mpv.getProperty('chapter-list/$i/title')).trim();
+        list.add((start: Duration(milliseconds: (t * 1000).round()), title: title.isEmpty ? 'Chapter ${i + 1}' : title));
+      }
+      if (items.isEmpty || current.resumeKey != key) return;
+      if (list.length >= 2) {
+        _chaptersFor = key;
+        chapters.assignAll(list);
+      } else {
+        _chaptersFromDetails();
+      }
+    } catch (e) {
+      debugPrint('[Video] chapters: $e');
+    }
+  }
+
+  void _chaptersFromDetails() {
+    final v = _details?.video.value;
+    if (v == null || items.isEmpty) return;
+    offerChapters(current.youtubeId!, Chapters.fromDescription(v.description, duration: v.duration));
+  }
+
   final videoAspect = RxnDouble();
 
   void _syncAspect() {
@@ -207,7 +262,10 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
             : const Duration(seconds: 1);
         if ((v - position.value).abs() >= step) position.value = v;
       }),
-      player.stream.duration.listen((v) => duration.value = v),
+      player.stream.duration.listen((v) {
+        duration.value = v;
+        if (v > Duration.zero) unawaited(_readFileChapters());
+      }),
       player.stream.rate.listen((v) => rate.value = v),
       player.stream.completed.listen((done) {
         if (done) onCompleted();
@@ -232,6 +290,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       duration.value = player.state.duration;
       rate.value = player.state.rate;
       _syncPlatform();
+      unawaited(_readFileChapters());
       final at = _startAt;
       _startAt = null;
       if (at != null) unawaited(player.seek(at)); // a subtitle line picked in search: jump there
@@ -383,6 +442,9 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   Future<void> _open() async {
     resumedFrom.value = null;
+    chapters.clear();
+    _chaptersFor = null;
+    _chaptersReadFor = null;
     zoom.value = 1;
     final resolve = _resolve;
     if (resolve != null) {

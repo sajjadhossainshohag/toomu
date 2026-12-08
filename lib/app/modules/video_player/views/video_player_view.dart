@@ -8,7 +8,9 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../../core/theme/brand_colors.dart';
 import '../../../core/theme/color_constants.dart';
+import '../../../core/utils/chapters.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../widgets/option_sheet.dart';
 import '../controllers/video_playback_controller.dart';
 import 'player_tap_area.dart';
 import 'watch_details.dart';
@@ -407,7 +409,7 @@ class _FullControls extends GetView<VideoPlaybackController> {
                           Row(
                             children: <Widget>[
                               _IconAction(icon: Icons.lock_open_rounded, onTap: controller.toggleLock, tooltip: 'Lock'),
-                              const Spacer(),
+                              const Expanded(child: _ChapterButton()),
                               Obx(
                                 () => _IconAction(
                                   icon: controller.fit.value.icon,
@@ -526,6 +528,11 @@ class _SeekBarState extends State<_SeekBar> with SingleTickerProviderStateMixin 
                 activeTrackColor: BrandColors.of(context).accent,
                 inactiveTrackColor: Colors.white24,
                 thumbColor: Colors.white,
+                trackShape: controller.chapters.length < 2 || total <= 0
+                    ? null
+                    : ChapterTrackShape([
+                        for (final c in controller.chapters.skip(1)) c.start.inMilliseconds / total,
+                      ]),
               ),
               child: Slider(
                 value: total <= 0 ? 0 : pos,
@@ -540,6 +547,100 @@ class _SeekBarState extends State<_SeekBar> with SingleTickerProviderStateMixin 
       );
     });
   }
+}
+
+/// The seek bar's track with a small gap where each chapter starts, like YouTube's.
+@visibleForTesting
+class ChapterTrackShape extends RoundedRectSliderTrackShape {
+  const ChapterTrackShape(this.marks);
+
+  /// Where chapters start, 0..1 along the track (the first chapter's 0 left out).
+  final List<double> marks;
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required TextDirection textDirection,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isDiscrete = false,
+    bool isEnabled = false,
+    double additionalActiveTrackHeight = 2,
+  }) {
+    super.paint(
+      context,
+      offset,
+      parentBox: parentBox,
+      sliderTheme: sliderTheme,
+      enableAnimation: enableAnimation,
+      textDirection: textDirection,
+      thumbCenter: thumbCenter,
+      secondaryOffset: secondaryOffset,
+      isDiscrete: isDiscrete,
+      isEnabled: isEnabled,
+      additionalActiveTrackHeight: additionalActiveTrackHeight,
+    );
+    final rect = getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+    );
+    final gap = Paint()..color = Colors.black.withValues(alpha: 0.75);
+    for (final f in marks) {
+      if (f <= 0 || f >= 1) continue;
+      final x = textDirection == TextDirection.rtl ? rect.right - rect.width * f : rect.left + rect.width * f;
+      context.canvas.drawRect(Rect.fromLTRB(x - 1, rect.top - 2, x + 1, rect.bottom + 2), gap);
+    }
+  }
+}
+
+/// The playing chapter's title under the seek bar (or the one being dragged to); tap for the list.
+class _ChapterButton extends GetView<VideoPlaybackController> {
+  const _ChapterButton();
+
+  Future<void> _pick() async {
+    final list = controller.chapters.toList();
+    final now = controller.chapterAt();
+    final pick = await showOptionSheet<Chapter>(
+      title: 'Chapters',
+      selected: now,
+      options: <SheetOption<Chapter>>[
+        for (final c in list) SheetOption(value: c, label: c.title, subtitle: Formatters.duration(c.start)),
+      ],
+    );
+    if (pick != null) controller.seekTo(pick.start);
+  }
+
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    if (controller.chapters.length < 2) return const SizedBox.shrink();
+    final c = controller.chapterAt(controller.seekPreview.value ?? controller.position.value);
+    if (c == null) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: _pick,
+        style: TextButton.styleFrom(
+          foregroundColor: Colors.white,
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+        ),
+        icon: const Icon(Icons.segment_rounded, size: 18),
+        label: Text(
+          c.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  });
 }
 
 // ------------------------------------------------------------------ overlays

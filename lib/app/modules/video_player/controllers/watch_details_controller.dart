@@ -5,7 +5,9 @@ import 'package:get/get.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../../../core/utils/error_text.dart';
+import '../../../core/utils/chapters.dart';
 import '../../../data/providers/youtube_provider.dart';
+import 'video_playback_controller.dart';
 
 /// What the watch page shows under the player: details, channel, comments and Up next. Each part loads on its
 /// own; one failing leaves the others.
@@ -48,6 +50,10 @@ class WatchDetailsController extends GetxController {
     if (isClosed) return;
     video.value = v;
     loading.value = false;
+    if (Get.isRegistered<VideoPlaybackController>()) {
+      Get.find<VideoPlaybackController>()
+          .offerChapters(videoId, Chapters.fromDescription(v.description, duration: v.duration));
+    }
     await Future.wait([
       _part('channel', () async => channel.value = await _source.channel(v.channelId)),
       _part('related', () async => related.assignAll(await _source.related(v))),
