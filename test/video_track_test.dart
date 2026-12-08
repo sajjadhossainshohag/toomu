@@ -71,4 +71,17 @@ void main() {
     s.setVideoEnabled(true);
     expect(sent, [false, true]);
   });
+
+  testWidgets('audio only lasts into the Up next video autoplay opens, not into one the user picks', (tester) async {
+    final (s, sent) = await session(tester);
+    s.setAudioOnly(true);
+    s.carryAudioOnly(); // the player moves on to Up next by itself
+    s.newVideoChoices();
+    expect(s.audioOnly.value, isTrue);
+    expect(sent, [false], reason: 'the next video must not download its picture');
+    s.newVideoChoices(); // a video opened from the feed
+    expect(s.audioOnly.value, isFalse);
+    expect(sent, [false, true]);
+  });
 }
+

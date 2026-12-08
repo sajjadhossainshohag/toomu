@@ -174,8 +174,9 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   void _chaptersFromDetails() {
     final v = _details?.video.value;
-    if (v == null || items.isEmpty) return;
-    offerChapters(current.youtubeId!, Chapters.fromDescription(v.description, duration: v.duration));
+    final id = items.isEmpty ? null : current.youtubeId;
+    if (v == null || id == null) return; // a local file: the watch page is still the last YouTube video's
+    offerChapters(id, Chapters.fromDescription(v.description, duration: v.duration));
   }
 
   final videoAspect = RxnDouble();
@@ -620,6 +621,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       // A YouTube video on its own: the first Up next video, like YouTube.
       final details = _details;
       if (details == null || details.related.isEmpty) return;
+      _session.carryAudioOnly();
       await Get.find<YoutubeController>().watchInPlace(details.related.first, from: details.video.value);
       return;
     }
@@ -646,6 +648,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       return;
     }
     if (back) {
+      _session.carryAudioOnly();
       await Get.find<YoutubeController>().watchBack();
       return;
     }

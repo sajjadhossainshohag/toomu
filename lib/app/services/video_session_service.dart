@@ -135,9 +135,7 @@ class VideoSessionService extends GetxService {
     index.value = args.index.clamp(0, args.items.length - 1);
     _ensurePlayer();
     _active = true;
-    // Choices from the last video don't carry over (mpv keeps them).
-    audioOnly.value = false;
-    setVideoEnabled(true);
+    newVideoChoices();
     player.setRate(1.0);
     player.setAudioTrack(AudioTrack.auto());
     player.setSubtitleTrack(SubtitleTrack.auto());
@@ -256,6 +254,21 @@ class VideoSessionService extends GetxService {
 
   /// Whether the player would show video now (it's visible); [audioOnly] still keeps it off.
   bool _videoWanted = true;
+
+  /// Set when the player moves on by itself (autoplay, Next, Previous through Up next): the next video keeps
+  /// [audioOnly].
+  bool _carryAudioOnly = false;
+
+  void carryAudioOnly() => _carryAudioOnly = audioOnly.value;
+
+  /// Choices from the last video don't carry over (mpv keeps them), except [audioOnly] when the player moved
+  /// on by itself.
+  @visibleForTesting
+  void newVideoChoices() {
+    if (!_carryAudioOnly) audioOnly.value = false;
+    _carryAudioOnly = false;
+    setVideoEnabled(true);
+  }
 
   void setAudioOnly(bool on) {
     audioOnly.value = on;
