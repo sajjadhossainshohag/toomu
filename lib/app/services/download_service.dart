@@ -250,6 +250,7 @@ class DownloadService extends GetxService {
     return out;
   }
 
+  static const restoredPrefix = 'restored-';
   static final _qualitySuffix = RegExp(r' \((\d{3,4}p\d{0,2}(?: HDR)?|MP3 \d+ kbps|M4A)\)$');
   static final _copySuffix = RegExp(r' \(\d{1,3}\)$');
 
@@ -265,7 +266,7 @@ class DownloadService extends GetxService {
     final quality = _qualitySuffix.firstMatch(base)?.group(1);
     if (quality != null) base = base.substring(0, base.length - quality.length - 3);
     return DownloadTask(
-      id: 'restored-${f.path.hashCode.toUnsigned(32)}-${f.modified.microsecondsSinceEpoch}',
+      id: '$restoredPrefix${f.path.hashCode.toUnsigned(32)}-${f.modified.microsecondsSinceEpoch}',
       source: DownloadSource.direct,
       title: base.trim().isEmpty ? name : base.trim(),
       kind: f.kind,
@@ -311,6 +312,36 @@ class DownloadService extends GetxService {
         if (t.kind == kind && t.status.value != DownloadStatus.canceled) t.videoId,
     };
     return [for (final v in videos) if (have.add(v.id)) v];
+  }
+
+  /// A download of the same thing already in the list: one still going (or paused, failed), or a finished
+  /// one whose file is still there. Matched by video id, by link, or for files found after a reinstall
+  /// (no id, no link) by [title] as their file name was made from it.
+  DownloadTask? findDuplicate({String videoId = '', String? url, String? title, DownloadKind? kind}) =>
+      duplicateOf(tasks, videoId: videoId, url: url, title: title, kind: kind);
+
+  @visibleForTesting
+  static DownloadTask? duplicateOf(
+    Iterable<DownloadTask> tasks, {
+    String videoId = '',
+    String? url,
+    String? title,
+    DownloadKind? kind,
+    bool Function(String path)? exists,
+  }) {
+    String bare(String u) => u.split('#').first;
+    final link = url == null || url.isEmpty ? null : bare(url);
+    final name = title == null || title.trim().isEmpty ? null : Formatters.fileName(title);
+    for (final t in tasks) {
+      if ((kind != null && t.kind != kind) || t.status.value == DownloadStatus.canceled) continue;
+      final same = (videoId.isNotEmpty && t.videoId == videoId) ||
+          (link != null && t.url != null && bare(t.url!) == link) ||
+          (name != null && t.id.startsWith(restoredPrefix) && t.title == name);
+      if (!same) continue;
+      if (t.status.value == DownloadStatus.completed && !(exists ?? (p) => File(p).existsSync())(t.filePath)) continue;
+      return t;
+    }
+    return null;
   }
 
   Future<int> enqueueAll(List<VideoMeta> videos, MediaFormat format) async {

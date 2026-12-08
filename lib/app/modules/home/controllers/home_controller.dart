@@ -29,6 +29,7 @@ import '../../../data/models/download_task.dart';
 import '../../youtube/controllers/youtube_controller.dart';
 import '../home_tabs.dart';
 import '../../../widgets/app_snackbar.dart';
+import '../../../widgets/duplicate_download.dart';
 
 class HomeController extends GetxController with WidgetsBindingObserver {
   /// Links handed over by Android: "Download with Toomu" in the share sheet,
@@ -237,6 +238,7 @@ class HomeController extends GetxController with WidgetsBindingObserver {
       );
       return;
     }
+    if (!await confirmNewDownload(videoId: item.id, url: item.webUrl, kind: format.kind)) return;
     await DownloadService.to.enqueueTiktok(item, format: format);
     openTab(HomeTabs.downloads);
     showSnack(

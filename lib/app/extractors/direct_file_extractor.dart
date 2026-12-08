@@ -1,6 +1,7 @@
 import '../modules/browser/views/downloads_sheet.dart';
 import '../services/download_service.dart';
 import 'media_extractor.dart';
+import '../widgets/duplicate_download.dart';
 
 /// Links that point straight at a media/file (…/song.mp3, …/clip.mp4).
 /// 1DM-style: downloads the URL as-is.
@@ -38,6 +39,7 @@ class DirectFileExtractor extends MediaExtractor {
     Map<String, String> headers = const {},
     String? mimeType,
   }) async {
+    if (!await confirmNewDownload(url: url)) return;
     final uri = Uri.parse(url);
     final name = (fileName?.trim().isNotEmpty ?? false)
         ? fileName!.trim()

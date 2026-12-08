@@ -52,6 +52,7 @@ import '../../../data/models/saved_videos.dart';
 import '../../../widgets/app_dialog.dart';
 import '../../../widgets/option_sheet.dart';
 import '../../../widgets/app_snackbar.dart';
+import '../../../widgets/duplicate_download.dart';
 
 /// A home-feed category: searches (signed out — YouTube has no public
 /// "trending" API), or one of the signed-in account's own feeds.
@@ -1017,6 +1018,7 @@ class YoutubeController extends GetxController {
     final video = selectedVideo.value;
     if (video == null) return;
     _sheetUsed = true;
+    if (!await confirmNewDownload(videoId: video.id, title: video.title, kind: format.kind)) return;
     if (format.kind == DownloadKind.video) unawaited(_storage.write(AppConstants.kDownloadQuality, format.height));
     await DownloadService.to.enqueue(video: video, format: format);
     Get.back();

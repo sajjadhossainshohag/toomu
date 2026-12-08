@@ -47,6 +47,7 @@ import '../views/downloads_sheet.dart';
 import '../views/image_menu_dialog.dart';
 import '../views/image_preview_page.dart';
 import '../views/media_sheet.dart';
+import '../../../widgets/duplicate_download.dart';
 
 /// One browser tab. Sites load in a real WebView (real cookies and
 /// session, like any mobile browser); when the current page is something
@@ -852,6 +853,7 @@ class BrowserController extends GetxController {
       showSnack('Protected video', "This video is DRM-protected and can't be downloaded.");
       return;
     }
+    if (!await confirmNewDownload(url: m.url, kind: m.kind)) return;
     if (!m.isStream) {
       await DownloadService.to.enqueueDirect(
         url: m.url,
@@ -979,6 +981,7 @@ class BrowserController extends GetxController {
           await Clipboard.setData(ClipboardData(text: link.text.trim()));
           showSnack('Text copied', link.title, duration: const Duration(seconds: 2));
         case LinkAction.download:
+          if (!await confirmNewDownload(url: link.href)) return;
           final ua = capture.userAgent;
           await DownloadService.to.enqueueDirect(
             url: link.href,
@@ -1151,6 +1154,7 @@ class BrowserController extends GetxController {
   }
 
   Future<void> downloadPageFormat(YtInfo info, MediaFormat f) async {
+    if (!await confirmNewDownload(url: _searchedUrl, kind: f.kind)) return;
     await DownloadService.to.enqueueStream(
       url: _searchedUrl,
       title: info.title,
