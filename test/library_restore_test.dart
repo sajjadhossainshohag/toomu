@@ -2,9 +2,18 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:toomu/app/data/models/download_task.dart';
+import 'package:get/get.dart';
 import 'package:toomu/app/services/download_service.dart';
+import 'package:toomu/app/services/permission_service.dart';
 
 import 'support/download_harness.dart';
+
+/// Android 13+ asks for videos and music separately: here only videos may be read.
+class _VideosOnly extends PermissionService {
+  bool music = false;
+  @override
+  Future<bool> canReadMedia({bool all = false}) async => !all || music;
+}
 
 /// Downloads live in Download/Toomu, which Android keeps when the app is uninstalled; the list of downloads
 /// is app data, which goes with it.
@@ -99,5 +108,32 @@ void main() {
     await h.start();
     // h.start() already ran the restore once it could read (on this host it always can).
     expect(h.service.tasks.map((t) => t.title), ['New', 'Old']);
+  });
+
+  test('a file restored on Windows is titled by its name, not its whole path', () {
+    final t = DownloadService.restoredTask((
+      path: r'C:\Users\me\Downloads\Toomu\Video\Cats (720p).mp4',
+      kind: DownloadKind.video,
+      size: 10,
+      modified: DateTime(2026),
+    ));
+    expect(t.title, 'Cats');
+    expect(t.qualityLabel, '720p');
+  });
+
+  test('music from the earlier install still comes back when only videos were allowed at first', () async {
+    final perms = _VideosOnly();
+    Get.delete<PermissionService>(force: true);
+    Get.put<PermissionService>(perms);
+    file('Video/Old.mp4');
+    await reinstall();
+    expect(h.service.tasks.map((t) => t.title), ['Old']);
+
+    // Music is allowed later: Android now shows the music files to Toomu.
+    file('Audio/Song.mp3');
+    perms.music = true;
+    perms.mediaGrants.value++;
+    await DownloadHarness.until(() => h.service.tasks.length == 2, what: 'the music to be restored');
+    expect(h.service.tasks.map((t) => t.title).toSet(), {'Old', 'Song'});
   });
 }

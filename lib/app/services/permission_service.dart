@@ -15,11 +15,13 @@ class PermissionService extends GetxService {
   /// Bumped each time read access to the device's videos or music is granted.
   final mediaGrants = 0.obs;
 
-  /// Whether the device's videos or music can be read now (nothing is asked).
-  Future<bool> canReadMedia() async {
+  /// Whether the device's videos or music can be read now (nothing is asked); with [all], both of them
+  /// (Android 13+ asks for each separately).
+  Future<bool> canReadMedia({bool all = false}) async {
     if (!Platform.isAndroid) return true;
     if (_sdkInt < 33) return Permission.storage.isGranted;
-    return await Permission.videos.isGranted || await Permission.audio.isGranted;
+    final videos = await Permission.videos.isGranted, audio = await Permission.audio.isGranted;
+    return all ? videos && audio : videos || audio;
   }
 
   /// Read access to the device music library.

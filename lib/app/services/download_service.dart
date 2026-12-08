@@ -210,11 +210,12 @@ class DownloadService extends GetxService {
       final found = await Isolate.run(() => findLibraryFiles(dirs));
       final known = {for (final t in tasks) t.filePath};
       final fresh = [for (final f in found) if (!known.contains(f.path)) f];
-      if (fresh.isEmpty && !await PermissionService.to.canReadMedia()) return 0; // maybe hidden: try after a grant
       tasks.addAll([for (final f in fresh) restoredTask(f)]);
-      await store.write(libraryRestoredKey, true);
+      // Done only once both videos and music could be seen (Android 13+ allows each on its own): until then
+      // each new grant looks again, and files already back are skipped above.
+      if (await PermissionService.to.canReadMedia(all: true)) await store.write(libraryRestoredKey, true);
       if (fresh.isNotEmpty) {
-        debugPrint('[Downloads] restored ${fresh.length} files found in ${downloadRoot.split('/').last}');
+        debugPrint('[Downloads] restored ${fresh.length} files found in $downloadRoot');
         await _persist();
       }
       return fresh.length;
@@ -262,7 +263,7 @@ class DownloadService extends GetxService {
   /// the " (720p)" Toomu adds) is the title.
   @visibleForTesting
   static DownloadTask restoredTask(({String path, DownloadKind kind, int size, DateTime modified}) f) {
-    final name = f.path.split('/').last;
+    final name = f.path.split(RegExp(r'[/\\]')).last; // Windows paths use \
     final dot = name.lastIndexOf('.');
     final ext = dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
     var base = dot > 0 ? name.substring(0, dot) : name;
