@@ -13,6 +13,7 @@ import '../../../widgets/app_header.dart';
 import '../../../widgets/empty_state.dart';
 import '../../../widgets/round_icon_button.dart';
 import '../controllers/private_folder_controller.dart';
+import 'pin_keypad.dart';
 
 class PrivateFolderView extends GetView<PrivateFolderController> {
   const PrivateFolderView({super.key});
@@ -63,92 +64,99 @@ class _PinPad extends GetView<PrivateFolderController> {
         PrivateStage.confirm => 'Enter the PIN again',
         _ => 'Enter your PIN',
       };
-      Widget key(String label, {VoidCallback? onTap, IconData? icon, String? tooltip}) => SizedBox(
-            width: 76 * scale,
-            height: 64 * scale,
-            child: onTap == null
-                ? null
-                : Tooltip(
-                    message: tooltip ?? label,
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: onTap,
-                      child: Center(
-                        child: icon != null
-                            ? Icon(icon, size: 26 * scale, color: ink)
-                            : Text(label, style: TextStyle(fontSize: 26 * scale, fontWeight: FontWeight.w600, color: ink)),
-                      ),
-                    ),
+      final header = <Widget>[
+        Icon(Icons.lock_rounded, size: 40 * scale, color: ColorConstants.primary),
+        SizedBox(height: 12 * scale),
+        Text(
+          title,
+          style: TextStyle(fontSize: 18 * scale, fontWeight: FontWeight.w700, color: ink),
+        ),
+        SizedBox(height: 18 * scale),
+        Semantics(
+          label: '$entered of ${PrivateFolderController.pinLength} digits entered',
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              for (var i = 0; i < PrivateFolderController.pinLength; i++)
+                Container(
+                  width: 14 * scale,
+                  height: 14 * scale,
+                  margin: EdgeInsets.symmetric(horizontal: 8 * scale),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: i < entered ? ColorConstants.primary : Colors.transparent,
+                    border: Border.all(color: ColorConstants.primary, width: 2),
                   ),
-          );
-      Widget digit(String d) => key(d, onTap: () => controller.press(d));
-      return SingleChildScrollView(
-        padding: EdgeInsets.symmetric(horizontal: DesignMetrics.gutter * scale, vertical: 12 * scale),
-        child: Column(
-          children: <Widget>[
-            Icon(Icons.lock_rounded, size: 40 * scale, color: ColorConstants.primary),
-            SizedBox(height: 12 * scale),
-            Text(title, style: TextStyle(fontSize: 18 * scale, fontWeight: FontWeight.w700, color: ink)),
-            SizedBox(height: 18 * scale),
-            Semantics(
-              label: '$entered of ${PrivateFolderController.pinLength} digits entered',
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+                ),
+            ],
+          ),
+        ),
+        SizedBox(height: 12 * scale),
+        SizedBox(
+          height: 56 * scale,
+          child: Text(
+            error ??
+                (stage == PrivateStage.create && HostOs.isWindows
+                    ? 'Forgot it? Windows Hello can reset it.\nUninstalling asks whether to keep private files.'
+                    : stage == PrivateStage.create
+                    ? "Forgot it? Only your fingerprint or face can reset it, not the phone's PIN.\n"
+                          'Uninstalling Toomu deletes private files unless you tick "Keep app data".'
+                    : ''),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5 * scale,
+              color: error != null ? ColorConstants.error : ink.withValues(alpha: 0.6),
+            ),
+          ),
+        ),
+      ];
+      final pad = PinKeypad(
+        onDigit: controller.press,
+        onBackspace: controller.backspace,
+        extra: stage == PrivateStage.locked && controller.canUseBiometrics.value
+            ? (
+                icon: Icons.fingerprint_rounded,
+                tooltip: 'Unlock with fingerprint',
+                onTap: controller.unlockWithBiometrics,
+              )
+            : null,
+      );
+      final forgot = <Widget>[
+        if (stage == PrivateStage.locked) TextButton(onPressed: controller.forgotPin, child: const Text('Forgot PIN?')),
+      ];
+      final padding = EdgeInsets.fromLTRB(
+        DesignMetrics.gutter * scale,
+        12 * scale,
+        DesignMetrics.gutter * scale,
+        12 * scale,
+      );
+      return LayoutBuilder(
+        builder: (context, box) {
+          // The title part is about 190 high; below it the keypad takes all the rest. A window too short for a
+          // usable keypad scrolls instead.
+          if (box.maxHeight < 190 * scale + PinKeypad.minHeight(scale) + 60 * scale) {
+            return SingleChildScrollView(
+              padding: padding,
+              child: Column(
                 children: <Widget>[
-                  for (var i = 0; i < PrivateFolderController.pinLength; i++)
-                    Container(
-                      width: 14 * scale,
-                      height: 14 * scale,
-                      margin: EdgeInsets.symmetric(horizontal: 8 * scale),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: i < entered ? ColorConstants.primary : Colors.transparent,
-                        border: Border.all(color: ColorConstants.primary, width: 2),
-                      ),
-                    ),
+                  ...header,
+                  SizedBox(height: PinKeypad.minHeight(scale), child: pad),
+                  ...forgot,
                 ],
               ),
-            ),
-            SizedBox(height: 12 * scale),
-            SizedBox(
-              height: 56 * scale,
-              child: Text(
-                error ??
-                    (stage == PrivateStage.create && HostOs.isWindows
-                        ? 'Forgot it? Windows Hello can reset it.\nUninstalling asks whether to keep private files.'
-                        : stage == PrivateStage.create
-                        ? "Forgot it? Only your fingerprint or face can reset it, not the phone's PIN.\n"
-                            'Uninstalling Toomu deletes private files unless you tick "Keep app data".'
-                        : ''),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5 * scale,
-                  color: error != null ? ColorConstants.error : ink.withValues(alpha: 0.6),
-                ),
-              ),
-            ),
-            for (final row in const [
-              ['1', '2', '3'],
-              ['4', '5', '6'],
-              ['7', '8', '9'],
-            ])
-              Row(mainAxisAlignment: MainAxisAlignment.center, children: [for (final d in row) digit(d)]),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            );
+          }
+          return Padding(
+            padding: padding,
+            child: Column(
               children: <Widget>[
-                stage == PrivateStage.locked && controller.canUseBiometrics.value
-                    ? key('', icon: Icons.fingerprint_rounded, tooltip: 'Unlock with fingerprint', onTap: controller.unlockWithBiometrics)
-                    : key(''),
-                digit('0'),
-                key('', icon: Icons.backspace_outlined, tooltip: 'Delete digit', onTap: controller.backspace),
+                ...header,
+                Expanded(child: pad),
+                ...forgot,
               ],
             ),
-            if (stage == PrivateStage.locked) ...<Widget>[
-              SizedBox(height: 8 * scale),
-              TextButton(onPressed: controller.forgotPin, child: const Text('Forgot PIN?')),
-            ],
-          ],
-        ),
+          );
+        },
       );
     });
   }
@@ -181,7 +189,7 @@ class _Files extends GetView<PrivateFolderController> {
                 HostOs.isWindows
                     ? 'Only Toomu can see these. Uninstalling asks whether to keep private files.'
                     : 'Only Toomu can see these. Uninstalling Toomu deletes them unless you tick "Keep app data" '
-                        '(Android 10 and newer).',
+                          '(Android 10 and newer).',
                 style: TextStyle(fontSize: 12 * scale, color: ink.withValues(alpha: 0.6)),
               ),
             );
@@ -189,14 +197,11 @@ class _Files extends GetView<PrivateFolderController> {
           final File f = files[i - 1];
           final kind = PrivateVault.kindOf(f.path);
           return ListTile(
-            leading: Icon(
-              switch (kind) {
-                DownloadKind.video => Icons.movie_outlined,
-                DownloadKind.audio => Icons.music_note_outlined,
-                DownloadKind.file => Icons.insert_drive_file_outlined,
-              },
-              color: ColorConstants.primary,
-            ),
+            leading: Icon(switch (kind) {
+              DownloadKind.video => Icons.movie_outlined,
+              DownloadKind.audio => Icons.music_note_outlined,
+              DownloadKind.file => Icons.insert_drive_file_outlined,
+            }, color: ColorConstants.primary),
             title: Text(PrivateFolderController.nameOf(f), maxLines: 2, overflow: TextOverflow.ellipsis),
             subtitle: Text(Formatters.bytes(f.lengthSync())),
             trailing: RoundIconButton(
