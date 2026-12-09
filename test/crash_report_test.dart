@@ -4,12 +4,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:get/get.dart';
 import 'package:toomu/app/services/crash_report_service.dart';
-import 'package:toomu/app/services/settings_service.dart';
-import 'package:toomu/app/services/storage_service.dart';
 
-import 'support/temp_storage.dart';
 
 /// Crash reports: saved at once, scrubbed, sent to the crash relay (a local fake here).
 void main() {

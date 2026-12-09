@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:get_storage/get_storage.dart';
 import 'package:toomu/app/core/values/app_constants.dart';
 import 'package:toomu/app/data/models/saved_videos.dart';
 import 'package:toomu/app/data/providers/youtube/account_feed.dart';
@@ -47,13 +48,19 @@ void main() {
   tearDownAll(() => deleteTempStorageDir(dir));
 
   late StorageService storage;
+  late GetStorage storageBox;
   setUp(() async {
-    storage = Get.put(StorageService(await tempBox('library_${box++}', dir)));
+    storageBox = await tempBox('library_${box++}', dir);
+    storage = Get.put(StorageService(storageBox));
     await storage.write(AppConstants.kWatchLater, SavedVideos.write([_video('laterOnPhon')]));
     Get.put(YoutubeAccountService());
     Get.put(RemoteConfigService());
   });
-  tearDown(Get.reset);
+  // A save still queued (an undone save, say) is written before the folder goes at the end.
+  tearDown(() async {
+    await flushBox(storageBox);
+    Get.reset();
+  });
 
   Future<YoutubeController> open(_Account account, {required bool signedIn}) async {
     YoutubeAccountService.to.signedIn.value = signedIn;

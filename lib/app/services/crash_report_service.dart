@@ -9,7 +9,6 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/utils/device_profile.dart';
 import '../core/values/app_constants.dart';
-import 'settings_service.dart';
 import 'storage_service.dart';
 import 'update_service.dart';
 import 'usage_ping.dart';
