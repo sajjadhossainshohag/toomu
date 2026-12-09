@@ -57,6 +57,12 @@ class WatchDetailsController extends GetxController {
     await Future.wait([
       _part('channel', () async => channel.value = await _source.channel(v.channelId)),
       _part('related', () async => related.assignAll(await _source.related(v))),
+      _part('chapters', () async {
+        final list = await _source.chapters(v);
+        if (!isClosed && Get.isRegistered<VideoPlaybackController>()) {
+          Get.find<VideoPlaybackController>().offerChapters(videoId, list, fromYouTube: true);
+        }
+      }),
       _part('comments', () async {
         final c = await _source.comments(v);
         if (c == null) {

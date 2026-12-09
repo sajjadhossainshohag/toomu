@@ -4,12 +4,16 @@ import 'dart:isolate';
 
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import '../../../core/utils/chapters.dart';
 import 'account_feed.dart';
 
 class WatchNextPage {
-  const WatchNextPage(this.related, this.commentsToken);
+  const WatchNextPage(this.related, this.commentsToken, [this.chapters = const []]);
 
   final List<Video> related;
+
+  /// YouTube's chapters for the video, as its app shows them (empty when none).
+  final List<Chapter> chapters;
 
   /// Null when the video has no comments section (comments turned off).
   final String? commentsToken;
@@ -82,7 +86,7 @@ class WatchNext {
       final section = (c is Map ? c['itemSectionRenderer'] : null) as Map?;
       if (section?['sectionIdentifier'] == 'comment-item-section') comments ??= _token(section!['contents']);
     }
-    return WatchNextPage(related, comments);
+    return WatchNextPage(related, comments, Chapters.fromWatchPage(json));
   }
 
   static WatchNextComments parseComments(Map json) {

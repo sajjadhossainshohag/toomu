@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:toomu/app/core/utils/chapters.dart';
 import 'package:toomu/app/data/models/video_item.dart';
 import 'package:toomu/app/data/providers/youtube_provider.dart';
 import 'package:toomu/app/modules/home/controllers/home_controller.dart';
@@ -51,6 +52,9 @@ class _Source implements WatchSource {
   @override
   Future<List<Comment>> replies(Comment c) async =>
       [Comment('@author', ChannelId('UC${'b' * 22}'), 'Thanks!', 0, '12 hours ago', 0, false, null)];
+
+  @override
+  Future<List<Chapter>> chapters(Video video) async => const [];
 }
 
 var _source = _Source();

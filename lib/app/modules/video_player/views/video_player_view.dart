@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../../core/theme/brand_colors.dart';
 import '../../../core/theme/color_constants.dart';
+import '../../../core/theme/design_metrics.dart';
 import '../../../core/utils/chapters.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../widgets/option_sheet.dart';
@@ -451,6 +452,9 @@ class _SeekBarState extends State<_SeekBar> with SingleTickerProviderStateMixin 
   Duration? _reported;
   late final List<Worker> _workers;
 
+  /// The finger is on the bar: its chapter grows and a bubble shows where it lands.
+  bool _dragging = false;
+
   @override
   void initState() {
     super.initState();
@@ -522,26 +526,56 @@ class _SeekBarState extends State<_SeekBar> with SingleTickerProviderStateMixin 
     return Obx(() {
       final total = controller.duration.value.inMilliseconds.toDouble();
       final pos = _shownMs(controller.position.value, total);
+      final chapters = controller.chapters.toList();
+      final preview = controller.seekPreview.value;
+      final segmented = chapters.length >= 2 && total > 0;
       return Row(
         children: <Widget>[
           Text(Formatters.duration(controller.position.value), style: time),
           Expanded(
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                activeTrackColor: BrandColors.of(context).accent,
-                inactiveTrackColor: Colors.white24,
-                thumbColor: Colors.white,
-                trackShape: controller.chapters.length < 2 || total <= 0
-                    ? null
-                    : ChapterTrackShape([
-                        for (final c in controller.chapters.skip(1)) c.start.inMilliseconds / total,
-                      ]),
-              ),
-              child: Slider(
-                value: total <= 0 ? 0 : pos,
-                max: total <= 0 ? 1 : total,
-                onChanged: total <= 0 ? null : (v) => controller.previewSeek(Duration(milliseconds: v.round())),
-                onChangeEnd: total <= 0 ? null : (v) => controller.seekTo(Duration(milliseconds: v.round())),
+            child: LayoutBuilder(
+              builder: (context, box) => Stack(
+                clipBehavior: Clip.none,
+                children: <Widget>[
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      activeTrackColor: BrandColors.of(context).accent,
+                      inactiveTrackColor: Colors.white24,
+                      thumbColor: Colors.white,
+                      trackShape: segmented
+                          ? ChapterTrackShape(
+                              [for (final c in chapters.skip(1)) c.start.inMilliseconds / total],
+                              focus: _dragging ? Chapters.indexAt(chapters, preview ?? controller.position.value) : null,
+                            )
+                          : null,
+                    ),
+                    child: Slider(
+                      value: total <= 0 ? 0 : pos,
+                      max: total <= 0 ? 1 : total,
+                      onChangeStart: total <= 0 ? null : (_) => setState(() => _dragging = true),
+                      onChanged: total <= 0
+                          ? null
+                          : (v) => controller.previewSeek(
+                              Chapters.snap(chapters, Duration(milliseconds: v.round()), controller.duration.value),
+                            ),
+                      onChangeEnd: total <= 0
+                          ? null
+                          : (v) {
+                              setState(() => _dragging = false);
+                              controller.seekTo(
+                                Chapters.snap(chapters, Duration(milliseconds: v.round()), controller.duration.value),
+                              );
+                            },
+                    ),
+                  ),
+                  if (_dragging && preview != null && total > 0)
+                    SeekBubble(
+                      width: box.maxWidth,
+                      fraction: (preview.inMilliseconds / total).clamp(0.0, 1.0),
+                      time: Formatters.duration(preview),
+                      chapter: segmented ? controller.chapterAt(preview)?.title : null,
+                    ),
+                ],
               ),
             ),
           ),
@@ -549,6 +583,63 @@ class _SeekBarState extends State<_SeekBar> with SingleTickerProviderStateMixin 
         ],
       );
     });
+  }
+}
+
+/// Above the seek bar while it's dragged: the chapter there (YouTube's way) and the time it lands on.
+@visibleForTesting
+class SeekBubble extends StatelessWidget {
+  const SeekBubble({super.key, required this.width, required this.fraction, required this.time, this.chapter});
+
+  final double width;
+  final double fraction;
+  final String time;
+  final String? chapter;
+
+  /// The Slider's track starts this far in from each side.
+  static const inset = 24.0;
+  static const boxWidth = 200.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final x = inset + (width - 2 * inset) * fraction;
+    final double left = (x - boxWidth / 2).clamp(0.0, math.max(0.0, width - boxWidth));
+    final align = ((x - left) / boxWidth * 2 - 1).clamp(-1.0, 1.0);
+    return Positioned(
+      left: left,
+      width: math.min(boxWidth, width),
+      bottom: 40,
+      child: IgnorePointer(
+        child: Align(
+          alignment: Alignment(align, 1),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.78), borderRadius: BorderRadius.circular(8)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (chapter != null)
+                  Text(
+                    chapter!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                Text(
+                  time,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -591,13 +682,28 @@ class _AudioOnlyCover extends GetView<VideoPlaybackController> {
   });
 }
 
-/// The seek bar's track with a small gap where each chapter starts, like YouTube's.
+/// The seek bar in pieces, one per chapter with a gap between them, like YouTube's; the piece being dragged
+/// over ([focus]) grows thicker.
 @visibleForTesting
-class ChapterTrackShape extends RoundedRectSliderTrackShape {
-  const ChapterTrackShape(this.marks);
+class ChapterTrackShape extends SliderTrackShape with BaseSliderTrackShape {
+  const ChapterTrackShape(this.marks, {this.focus});
 
   /// Where chapters start, 0..1 along the track (the first chapter's 0 left out).
   final List<double> marks;
+
+  /// The chapter under the finger while dragging.
+  final int? focus;
+
+  static const gap = 2.0;
+
+  /// The pieces' left and right edges along the track, left to right, for a track [width] long.
+  static List<(double, double)> segments(List<double> marks, double width) {
+    final edges = <double>[0, ...marks.where((f) => f > 0 && f < 1), 1];
+    return <(double, double)>[
+      for (var i = 0; i + 1 < edges.length; i++)
+        (width * edges[i] + (i == 0 ? 0 : gap / 2), width * edges[i + 1] - (i + 2 == edges.length ? 0 : gap / 2)),
+    ];
+  }
 
   @override
   void paint(
@@ -613,19 +719,6 @@ class ChapterTrackShape extends RoundedRectSliderTrackShape {
     bool isEnabled = false,
     double additionalActiveTrackHeight = 2,
   }) {
-    super.paint(
-      context,
-      offset,
-      parentBox: parentBox,
-      sliderTheme: sliderTheme,
-      enableAnimation: enableAnimation,
-      textDirection: textDirection,
-      thumbCenter: thumbCenter,
-      secondaryOffset: secondaryOffset,
-      isDiscrete: isDiscrete,
-      isEnabled: isEnabled,
-      additionalActiveTrackHeight: additionalActiveTrackHeight,
-    );
     final rect = getPreferredRect(
       parentBox: parentBox,
       offset: offset,
@@ -633,29 +726,45 @@ class ChapterTrackShape extends RoundedRectSliderTrackShape {
       isEnabled: isEnabled,
       isDiscrete: isDiscrete,
     );
-    final gap = Paint()..color = Colors.black.withValues(alpha: 0.75);
-    for (final f in marks) {
-      if (f <= 0 || f >= 1) continue;
-      final x = textDirection == TextDirection.rtl ? rect.right - rect.width * f : rect.left + rect.width * f;
-      context.canvas.drawRect(Rect.fromLTRB(x - 1, rect.top - 2, x + 1, rect.bottom + 2), gap);
+    final canvas = context.canvas;
+    final played = Paint()..color = sliderTheme.activeTrackColor ?? Colors.white;
+    final rest = Paint()..color = sliderTheme.inactiveTrackColor ?? Colors.white24;
+    final rtl = textDirection == TextDirection.rtl;
+    final pieces = segments(marks, rect.width);
+    for (var i = 0; i < pieces.length; i++) {
+      var (l, r) = pieces[i];
+      if (r - l < 0.5) continue;
+      if (rtl) (l, r) = (rect.width - r, rect.width - l);
+      final h = rect.height * (i == focus ? 2 : 1);
+      final piece = RRect.fromLTRBR(
+        rect.left + l,
+        rect.center.dy - h / 2,
+        rect.left + r,
+        rect.center.dy + h / 2,
+        Radius.circular(h / 2),
+      );
+      canvas.drawRRect(piece, rest);
+      final x = thumbCenter.dx;
+      final done = rtl
+          ? Rect.fromLTRB(math.max(piece.left, x), piece.top, piece.right, piece.bottom)
+          : Rect.fromLTRB(piece.left, piece.top, math.min(piece.right, x), piece.bottom);
+      if (done.width <= 0) continue;
+      canvas
+        ..save()
+        ..clipRRect(piece)
+        ..drawRect(done, played)
+        ..restore();
     }
   }
 }
 
-/// The playing chapter's title under the seek bar (or the one being dragged to); tap for the list.
+/// The playing chapter's title under the seek bar, as YouTube shows it ("• Intro ›"); while dragging, the one
+/// the finger is over. Tap for the chapters panel.
 class _ChapterButton extends GetView<VideoPlaybackController> {
   const _ChapterButton();
 
   Future<void> _pick() async {
-    final list = controller.chapters.toList();
-    final now = controller.chapterAt();
-    final pick = await showOptionSheet<Chapter>(
-      title: 'Chapters',
-      selected: now,
-      options: <SheetOption<Chapter>>[
-        for (final c in list) SheetOption(value: c, label: c.title, subtitle: Formatters.duration(c.start)),
-      ],
-    );
+    final pick = await ChaptersSheet.show(controller.chapters.toList(), controller.chapterAt());
     if (pick != null) controller.seekTo(pick.start);
   }
 
@@ -666,23 +775,138 @@ class _ChapterButton extends GetView<VideoPlaybackController> {
     if (c == null) return const SizedBox.shrink();
     return Align(
       alignment: Alignment.centerLeft,
-      child: TextButton.icon(
-        onPressed: _pick,
-        style: TextButton.styleFrom(
-          foregroundColor: Colors.white,
-          visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-        ),
-        icon: const Icon(Icons.segment_rounded, size: 18),
-        label: Text(
-          c.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      child: Tooltip(
+        message: 'Chapters',
+        child: InkWell(
+          onTap: _pick,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Text('•  ', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                Flexible(
+                  child: Text(
+                    c.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 18),
+              ],
+            ),
+          ),
         ),
       ),
     );
   });
+}
+
+/// YouTube's chapters panel: each chapter with its picture (when YouTube has one), title and start time; the
+/// playing one marked and scrolled to. Returns the chapter picked.
+class ChaptersSheet extends StatelessWidget {
+  const ChaptersSheet({super.key, required this.chapters, this.playing});
+
+  final List<Chapter> chapters;
+  final Chapter? playing;
+
+  static Future<Chapter?> show(List<Chapter> chapters, Chapter? playing) => Get.bottomSheet<Chapter>(
+    ChaptersSheet(chapters: chapters, playing: playing),
+    isScrollControlled: true,
+  );
+
+  static const _rowHeight = 76.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = ColorConstants.textOn(context.isDark);
+    final accent = BrandColors.of(context).accent;
+    final at = playing == null ? -1 : chapters.indexOf(playing!);
+    final pictures = chapters.any((c) => c.thumb != null);
+    return AppSheet(
+      title: 'Chapters',
+      child: ListView.builder(
+        shrinkWrap: true,
+        controller: ScrollController(initialScrollOffset: math.max(0, at - 1) * _rowHeight),
+        itemExtent: _rowHeight,
+        itemCount: chapters.length,
+        itemBuilder: (context, i) {
+          final c = chapters[i];
+          final now = i == at;
+          return Material(
+            color: now ? accent.withValues(alpha: 0.12) : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            child: InkWell(
+              key: ValueKey('chapter-$i'),
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => Get.back(result: c),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: Row(
+                  children: <Widget>[
+                    if (pictures)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: SizedBox(
+                            width: 112,
+                            height: 63,
+                            child: ColoredBox(
+                              color: ink.withValues(alpha: 0.08),
+                              child: c.thumb == null
+                                  ? null
+                                  : Image.network(
+                                      c.thumb!,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            c.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: ink, height: 1.25),
+                          ),
+                          const SizedBox(height: 4),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: now ? accent : ink.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              Formatters.duration(c.start),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: now ? Colors.white : ink.withValues(alpha: 0.8),
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 // ------------------------------------------------------------------ overlays

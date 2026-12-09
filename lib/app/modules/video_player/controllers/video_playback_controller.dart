@@ -128,6 +128,9 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   /// description. Empty when it has none.
   final chapters = <Chapter>[].obs;
   String? _chaptersFor;
+
+  /// Where the shown chapters came from: 1 the description, 2 YouTube's own list, 3 the file itself.
+  int _chaptersRank = 0;
   String? _chaptersReadFor;
 
   /// The chapter at [at] (the playing position by default), or null.
@@ -136,11 +139,14 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     return i < 0 ? null : chapters[i];
   }
 
-  /// From the watch page once it knows the video's description: used unless the file has its own chapters.
-  void offerChapters(String youtubeId, List<Chapter> list) {
-    if (items.isEmpty || current.youtubeId != youtubeId || list.isEmpty) return;
-    if (chapters.isNotEmpty && _chaptersFor == current.resumeKey) return;
+  /// From the watch page: chapters read from the description, then YouTube's own list ([fromYouTube], with
+  /// pictures, and YouTube's automatic chapters), which replaces them. A file's own chapters stay.
+  void offerChapters(String youtubeId, List<Chapter> list, {bool fromYouTube = false}) {
+    if (items.isEmpty || current.youtubeId != youtubeId || list.length < 2) return;
+    final rank = fromYouTube ? 2 : 1;
+    if (_chaptersFor == current.resumeKey && _chaptersRank >= rank) return;
     _chaptersFor = current.resumeKey;
+    _chaptersRank = rank;
     chapters.assignAll(list);
   }
 
@@ -149,7 +155,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     final mpv = player.platform;
     if (mpv is! NativePlayer || items.isEmpty) return;
     final key = current.resumeKey;
-    if (_chaptersFor == key || _chaptersReadFor == key) return;
+    if (_chaptersReadFor == key) return; // a file's own chapters win over the watch page's
     _chaptersReadFor = key;
     try {
       final count = int.tryParse(await mpv.getProperty('chapter-list/count')) ?? 0;
@@ -158,11 +164,16 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
         final t = double.tryParse(await mpv.getProperty('chapter-list/$i/time'));
         if (t == null) continue;
         final title = (await mpv.getProperty('chapter-list/$i/title')).trim();
-        list.add((start: Duration(milliseconds: (t * 1000).round()), title: title.isEmpty ? 'Chapter ${i + 1}' : title));
+        list.add((
+          start: Duration(milliseconds: (t * 1000).round()),
+          title: title.isEmpty ? 'Chapter ${i + 1}' : title,
+          thumb: null,
+        ));
       }
       if (items.isEmpty || current.resumeKey != key) return;
       if (list.length >= 2) {
         _chaptersFor = key;
+        _chaptersRank = 3;
         chapters.assignAll(list);
       } else {
         _chaptersFromDetails();
@@ -445,6 +456,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     resumedFrom.value = null;
     chapters.clear();
     _chaptersFor = null;
+    _chaptersRank = 0;
     _chaptersReadFor = null;
     zoom.value = 1;
     final resolve = _resolve;
@@ -680,6 +692,11 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   /// While dragging: the picture follows the finger (fast keyframe seeks, a few a second).
   void previewSeek(Duration d) {
+    // A tick when the drag crosses into another chapter, like YouTube's bar.
+    if (chapters.length >= 2) {
+      final from = Chapters.indexAt(chapters, seekPreview.value ?? position.value);
+      if (Chapters.indexAt(chapters, d) != from) unawaited(HapticFeedback.selectionClick());
+    }
     seekPreview.value = d;
     position.value = d;
     _hideTimer?.cancel();

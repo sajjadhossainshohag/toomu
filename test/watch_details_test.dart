@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:toomu/app/core/utils/chapters.dart';
 import 'package:toomu/app/data/providers/youtube_provider.dart';
 import 'package:toomu/app/modules/video_player/controllers/watch_details_controller.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -35,6 +36,9 @@ class _Source implements WatchSource {
 
   @override
   Future<List<Comment>> replies(Comment comment) async => [_comment('@author', 'Thanks!')];
+
+  @override
+  Future<List<Chapter>> chapters(Video video) async => const [];
 }
 
 Comment _comment(String author, String text, {int replies = 0}) =>

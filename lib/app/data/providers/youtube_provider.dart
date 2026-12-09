@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import '../../core/utils/youtube_loudness.dart';
+import '../../core/utils/chapters.dart';
 import '../../core/utils/subtitles.dart';
 import '../models/youtube_stream.dart';
 import '../models/yt_info.dart';
@@ -44,6 +46,9 @@ abstract class WatchSource {
   Future<List<Video>> related(Video video);
   Future<CommentsPage?> comments(Video video); // null: comments are turned off
   Future<List<Comment>> replies(Comment comment);
+
+  /// YouTube's own chapters (with pictures), empty when it has none.
+  Future<List<Chapter>> chapters(Video video);
 }
 
 /// What a channel page shows.
@@ -295,6 +300,10 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   @override
   Future<List<Video>> related(Video video) async =>
       (await _next(video.id.value)).related;
+
+  @override
+  Future<List<Chapter>> chapters(Video video) async =>
+      (await _next(video.id.value)).chapters;
 
   @override
   Future<CommentsPage?> comments(Video video) async {
@@ -701,9 +710,10 @@ class YoutubeHttp extends YoutubeHttpClient {
       headers: headers,
       validate: validate,
     );
-    return '$url'.contains('/youtubei/v1/player')
-        ? withoutManifests(text)
-        : text;
+    if (!'$url'.contains('/youtubei/v1/player')) return text;
+    // How loud the video is: the player turns it down to YouTube's level.
+    if (body?['videoId'] case final String id) YoutubeLoudness.remember(id, text);
+    return withoutManifests(text);
   }
 
   @visibleForTesting

@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -32,11 +33,11 @@ void main() {
       const d = 'My trip!\n\nChapters:\n0:00 Intro\n1:15 - Packing\n(4:30) The flight\nLanding — 12:05\n'
           '1:02:03 Back home\n\nThanks for watching';
       expect(Chapters.fromDescription(d), [
-        (start: Duration.zero, title: 'Intro'),
-        (start: const Duration(minutes: 1, seconds: 15), title: 'Packing'),
-        (start: const Duration(minutes: 4, seconds: 30), title: 'The flight'),
-        (start: const Duration(minutes: 12, seconds: 5), title: 'Landing'),
-        (start: const Duration(hours: 1, minutes: 2, seconds: 3), title: 'Back home'),
+        (start: Duration.zero, title: 'Intro', thumb: null),
+        (start: const Duration(minutes: 1, seconds: 15), title: 'Packing', thumb: null),
+        (start: const Duration(minutes: 4, seconds: 30), title: 'The flight', thumb: null),
+        (start: const Duration(minutes: 12, seconds: 5), title: 'Landing', thumb: null),
+        (start: const Duration(hours: 1, minutes: 2, seconds: 3), title: 'Back home', thumb: null),
       ]);
     });
 
@@ -97,4 +98,135 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.seeks, [const Duration(minutes: 3)]);
   });
+
+  test("YouTube's own chapters (with pictures) are read from its watch page answer", () {
+    Map chapter(String title, int ms, String thumb) => {
+          'chapterRenderer': {
+            'title': {'simpleText': title},
+            'timeRangeStartMillis': ms,
+            'thumbnail': {
+              'thumbnails': [
+                {'url': '$thumb-small.jpg', 'width': 168},
+                {'url': '$thumb.jpg', 'width': 336},
+              ],
+            },
+          },
+        };
+    final next = {
+      'playerOverlays': {
+        'playerOverlayRenderer': {
+          'decoratedPlayerBarRenderer': {
+            'decoratedPlayerBarRenderer': {
+              'playerBar': {
+                'multiMarkersPlayerBarRenderer': {
+                  'markersMap': [
+                    {
+                      'key': 'DESCRIPTION_CHAPTERS',
+                      'value': {
+                        'chapters': [
+                          chapter('Intro', 0, '//i.ytimg.com/a'),
+                          chapter('Recipe', 61000, 'https://i.ytimg.com/b'),
+                          chapter('Tasting', 185500, 'https://i.ytimg.com/c'),
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    final list = Chapters.fromWatchPage(next);
+    expect(list.map((c) => c.title), ['Intro', 'Recipe', 'Tasting']);
+    expect(list[1].start, const Duration(seconds: 61));
+    expect(list[0].thumb, 'https://i.ytimg.com/a.jpg', reason: 'the largest picture, with https');
+    expect(Chapters.fromWatchPage({'contents': {}}), isEmpty);
+  });
+
+  test("dragging near a chapter's start lands on it, as on YouTube's bar", () {
+    final list = Chapters.fromDescription('0:00 a\n1:00 b\n2:00 c');
+    const total = Duration(minutes: 10); // 1 % = 6 s
+    expect(Chapters.snap(list, const Duration(seconds: 57), total), const Duration(minutes: 1));
+    expect(Chapters.snap(list, const Duration(seconds: 50), total), const Duration(seconds: 50));
+    expect(Chapters.snap(const [], const Duration(seconds: 57), total), const Duration(seconds: 57));
+  });
+
+  test('the seek bar is split into one piece per chapter with a gap between them', () {
+    final pieces = ChapterTrackShape.segments([0.25, 0.5], 400);
+    expect(pieces, [(0.0, 99.0), (101.0, 199.0), (201.0, 400.0)]);
+  });
+
+  testWidgets("YouTube's chapter list replaces the description's, a file's own chapters stay", (tester) async {
+    final dir = await tester.runAsync(useTempStorageDir);
+    addTearDown(() => deleteTempStorageDir(dir!));
+    await tester.runAsync(() async {
+      Get.put(StorageService(await tempBox('chapters_rank', dir!)));
+      Get.put(SettingsService().init());
+      Get.put(VideoSessionService())
+          .items
+          .add(const VideoItem(uri: 'https://v/a.mp4', title: 'A video', remoteKey: 'yt:abcdefghijk'));
+    });
+    addTearDown(Get.reset);
+    final c = Get.put<VideoPlaybackController>(_FakePlayback());
+    c.offerChapters('abcdefghijk', Chapters.fromDescription('0:00 Intro\n1:00 Recipe\n3:00 Tasting'));
+    final youtube = <Chapter>[
+      (start: Duration.zero, title: 'Start', thumb: 'https://i.ytimg.com/a.jpg'),
+      (start: const Duration(minutes: 2), title: 'Cooking', thumb: 'https://i.ytimg.com/b.jpg'),
+    ];
+    c.offerChapters('abcdefghijk', youtube, fromYouTube: true);
+    expect(c.chapters.map((x) => x.title), ['Start', 'Cooking']);
+    c.offerChapters('abcdefghijk', Chapters.fromDescription('0:00 x\n1:00 y\n2:00 z'));
+    expect(c.chapters.map((x) => x.title), ['Start', 'Cooking'], reason: "the description doesn't replace YouTube's list");
+  });
+
+  testWidgets('dragging the seek bar shows the chapter under the finger and the time above it', (tester) async {
+    final dir = await tester.runAsync(useTempStorageDir);
+    addTearDown(() => deleteTempStorageDir(dir!));
+    await tester.runAsync(() async {
+      Get.put(StorageService(await tempBox('chapters_drag', dir!)));
+      Get.put(SettingsService().init());
+      Get.put(VideoSessionService())
+          .items
+          .add(const VideoItem(uri: 'https://v/a.mp4', title: 'A video', remoteKey: 'yt:abcdefghijk'));
+    });
+    addTearDown(Get.reset);
+    final c = Get.put<VideoPlaybackController>(_DraggablePlayback()) as _DraggablePlayback;
+    c
+      ..exiting.value = true
+      ..controlsVisible.value = true
+      ..duration.value = const Duration(minutes: 5)
+      ..position.value = Duration.zero;
+    c.offerChapters('abcdefghijk', Chapters.fromDescription('0:00 Intro\n1:00 Recipe\n3:00 Tasting'));
+    await tester.pumpWidget(const GetMaterialApp(home: VideoPlayerView()));
+    await tester.pump();
+
+    final bar = tester.getRect(find.byType(Slider));
+    final gesture = await tester.startGesture(Offset(bar.left + 24, bar.center.dy));
+    await gesture.moveTo(Offset(bar.left + 24 + (bar.width - 48) * 0.9, bar.center.dy)); // 4:30, in Tasting
+    await tester.pump();
+    expect(find.byType(SeekBubble), findsOneWidget);
+    expect(find.descendant(of: find.byType(SeekBubble), matching: find.text('Tasting')), findsOneWidget);
+    await gesture.up();
+    await tester.pump();
+    expect(find.byType(SeekBubble), findsNothing);
+    expect(c.seeks.single.inSeconds, closeTo(270, 3));
+  });
 }
+
+/// Dragging updates the preview the way the real player does.
+class _DraggablePlayback extends _FakePlayback {
+  @override
+  void previewSeek(Duration d) {
+    seekPreview.value = d;
+    position.value = d;
+  }
+
+  @override
+  void seekTo(Duration d) {
+    seekPreview.value = null;
+    super.seekTo(d);
+  }
+}
+

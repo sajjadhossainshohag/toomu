@@ -10,6 +10,7 @@ import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../core/utils/youtube_loudness.dart';
 import '../core/utils/device_profile.dart';
 import '../core/utils/host_os.dart';
 import '../core/utils/subtitles.dart';
@@ -440,6 +441,11 @@ class VideoSessionService extends GetxService {
     _hwdecBefore = null;
     if (mpv is NativePlayer) {
       if (hwdec != null) await mpv.setProperty('hwdec', hwdec).catchError((Object e) => debugPrint('[Video] hwdec: $e'));
+      // YouTube's loudness normalization: a loud video is turned down to YouTube's level, as in its app.
+      // Set per open (mpv keeps filters for later files), so other videos play as they are.
+      await mpv
+          .setProperty('af', YoutubeLoudness.mpvFilter(item.youtubeId))
+          .catchError((Object e) => debugPrint('[Video] loudness: $e'));
       try {
         // mpv keeps sub-files for every later file, so it is reset per open.
         await mpv.command(['change-list', 'sub-files', 'clr', '']);

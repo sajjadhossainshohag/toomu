@@ -1,5 +1,5 @@
-/// A part of a video, from where it starts.
-typedef Chapter = ({Duration start, String title});
+/// A part of a video, from where it starts; [thumb] is YouTube's picture of it, when it has one.
+typedef Chapter = ({Duration start, String title, String? thumb});
 
 abstract class Chapters {
   // "0:00", "12:34", "1:02:03", optionally in brackets.
@@ -30,7 +30,7 @@ abstract class Chapters {
       if (out.isNotEmpty && start <= out.last.start) break; // a second list or a comment: the list ended
       if (duration != null && duration > Duration.zero && start >= duration) break;
       final title = (line.substring(0, m.start) + line.substring(m.end)).replaceAll(_trim, '').trim();
-      out.add((start: start, title: title.isEmpty ? 'Chapter ${out.length + 1}' : title));
+      out.add((start: start, title: title.isEmpty ? 'Chapter ${out.length + 1}' : title, thumb: null));
     }
     if (out.length < 3) return const [];
     for (var i = 1; i < out.length; i++) {
@@ -48,6 +48,66 @@ abstract class Chapters {
       } else {
         break;
       }
+    }
+    return at;
+  }
+
+  /// YouTube's own chapters from its watch page answer (`next`): the ones the YouTube app shows, from the
+  /// description or made by YouTube itself, each with a picture. Empty when the video has none.
+  static List<Chapter> fromWatchPage(Object? json) {
+    List<Chapter>? found;
+    void walk(Object? node) {
+      if (found != null) return;
+      if (node is List) {
+        if (node.any((e) => e is Map && e['chapterRenderer'] is Map)) {
+          final list = <Chapter>[
+            for (final e in node)
+              if (e is Map && e['chapterRenderer'] is Map) ?_chapterOf(e['chapterRenderer'] as Map),
+          ]..sort((a, b) => a.start.compareTo(b.start));
+          if (list.length >= 2) {
+            found = list;
+            return;
+          }
+        }
+        for (final e in node) {
+          walk(e);
+        }
+      } else if (node is Map) {
+        for (final v in node.values) {
+          walk(v);
+        }
+      }
+    }
+
+    walk(json);
+    return found ?? const [];
+  }
+
+  static Chapter? _chapterOf(Map r) {
+    final ms = r['timeRangeStartMillis'];
+    if (ms is! num) return null;
+    final t = r['title'];
+    final title = switch (t) {
+      {'simpleText': final String s} => s,
+      {'runs': final List runs} => runs.map((e) => e is Map ? '${e['text'] ?? ''}' : '').join(),
+      _ => '',
+    }.trim();
+    final thumbs = (r['thumbnail'] as Map?)?['thumbnails'];
+    String? thumb;
+    if (thumbs is List && thumbs.isNotEmpty && thumbs.last is Map) {
+      final url = (thumbs.last as Map)['url'];
+      if (url is String && url.isNotEmpty) thumb = url.startsWith('//') ? 'https:$url' : url;
+    }
+    return (start: Duration(milliseconds: ms.round()), title: title.isEmpty ? 'Chapter' : title, thumb: thumb);
+  }
+
+  /// Where a drag on the seek bar lands: a chapter's start when it's this close (as YouTube's bar holds at
+  /// the start of a chapter), else [at].
+  static Duration snap(List<Chapter> chapters, Duration at, Duration total, {double reach = 0.01}) {
+    if (chapters.length < 2 || total <= Duration.zero) return at;
+    final near = total * reach;
+    for (final c in chapters.skip(1)) {
+      if ((c.start - at).abs() <= near) return c.start;
     }
     return at;
   }
