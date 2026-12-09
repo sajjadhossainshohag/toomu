@@ -140,25 +140,4 @@ void main() {
     expect(received.single.body['message'], "java.io.FileNotFoundException: '<path>'");
     expect(r.pending(), isEmpty);
   });
-
-  test('turning crash reports off in Settings drops what was waiting', () {
-    final r = reporter();
-    r.save('dart', StateError('x'), null);
-    r.dropPending();
-    expect(r.pending(), isEmpty);
-    expect(received, isEmpty);
-  });
-
-  test('crash reports are sent without asking: on by default for a new install', () async {
-    final storageDir = await useTempStorageDir();
-    addTearDown(() async {
-      await Get.deleteAll(force: true);
-      await deleteTempStorageDir(storageDir);
-    });
-    Get.put(StorageService(await tempBox('crash_default', storageDir)));
-    final settings = Get.put(SettingsService().init());
-    expect(settings.crashReports.value, isTrue);
-    settings.setCrashReports(false);
-    expect(SettingsService().init().crashReports.value, isFalse, reason: 'turning it off is remembered');
-  });
 }

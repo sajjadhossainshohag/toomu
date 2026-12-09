@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart';
 /// "Used today": one anonymous ping a day to the relay (`tool/crash-relay`, POST /ping), which
 /// adds up daily, weekly and monthly users. No ID of any kind is sent: just the platform, the
 /// version, the OS version, the phone model (shared by many people) and whether this is the first ping this week / month (that is what makes weekly and
-/// monthly users countable without knowing who anyone is). Settings → Anonymous usage count.
+/// monthly users countable without knowing who anyone is). Always on: there is no switch.
 class UsagePing {
   UsagePing({
     required this.endpoint,

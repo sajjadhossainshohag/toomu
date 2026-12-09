@@ -57,8 +57,6 @@ abstract class AppConstants {
   static const kVideoAutoplayNext = 'video_autoplay_next';
   static const kCaptureMedia = 'browser_capture_media';
   static const kClipboardLinks = 'clipboard_links';
-  static const kCrashReports = 'crash_reports';
-  static const kUsageCount = 'usage_count';
   static const kUsagePingDay = 'usage_ping_day';
   static const kBlockRedirects = 'browser_block_redirects';
   static const kBlockAds = 'browser_block_ads';

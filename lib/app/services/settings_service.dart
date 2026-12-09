@@ -26,11 +26,6 @@ class SettingsService extends GetxService {
   final captureMedia = true.obs;
   final clipboardLinks = true.obs;
 
-  /// Send crash reports: on unless turned off in Settings (never asked).
-  final crashReports = true.obs;
-
-  /// One anonymous "used today" ping a day (no ID), so the developer knows how many use Toomu.
-  final usageCount = true.obs;
   final blockRedirects = true.obs;
 
   /// Browser: block ads (ad hosts' requests, common ad boxes hidden).
@@ -55,8 +50,6 @@ class SettingsService extends GetxService {
     videoAutoplayNext.value = _storage.read<bool>(AppConstants.kVideoAutoplayNext) ?? true;
     captureMedia.value = _storage.read<bool>(AppConstants.kCaptureMedia) ?? true;
     clipboardLinks.value = _storage.read<bool>(AppConstants.kClipboardLinks) ?? true;
-    crashReports.value = _storage.read<bool>(AppConstants.kCrashReports) ?? true;
-    usageCount.value = _storage.read<bool>(AppConstants.kUsageCount) ?? true;
     blockRedirects.value = _storage.read<bool>(AppConstants.kBlockRedirects) ?? true;
     blockAds.value = _storage.read<bool>(AppConstants.kBlockAds) ?? true;
     adsAllowedSites.assignAll(
@@ -85,15 +78,7 @@ class SettingsService extends GetxService {
     _storage.write(AppConstants.kCaptureMedia, v);
   }
 
-  void setCrashReports(bool v) {
-    crashReports.value = v;
-    _storage.write(AppConstants.kCrashReports, v);
-  }
 
-  void setUsageCount(bool v) {
-    usageCount.value = v;
-    _storage.write(AppConstants.kUsageCount, v);
-  }
 
   void setClipboardLinks(bool v) {
     clipboardLinks.value = v;

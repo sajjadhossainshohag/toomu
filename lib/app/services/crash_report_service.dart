@@ -19,7 +19,7 @@ import 'usage_ping.dart';
 ///
 /// Each error is written to `<app support>/crash_reports/` the moment it happens (the app may be
 /// about to die); Android's native crashes land there too (`CrashFile.kt`). Reports are sent
-/// automatically (unless turned off in Settings → Send crash reports), only from
+/// automatically, without asking (there is no switch), only from
 /// release builds, and with links, file paths and e-mail addresses removed. The diagnostics log
 /// isn't sent: its lines name downloads.
 class CrashReporter {
@@ -101,12 +101,6 @@ class CrashReporter {
     if (!dir.existsSync()) return const [];
     return dir.listSync().whereType<File>().where((f) => f.path.endsWith('.json')).toList()
       ..sort((a, b) => a.path.compareTo(b.path));
-  }
-
-  void dropPending() {
-    for (final f in pending()) {
-      _delete(f);
-    }
   }
 
   /// Sends what's waiting; [sent] (keys of errors already sent from this version) is updated.
@@ -231,9 +225,7 @@ class CrashReportService extends GetxService {
       lastDay: () => storage.read<String>(AppConstants.kUsagePingDay),
       saveDay: (day) => storage.write(AppConstants.kUsagePingDay, day),
     );
-    Timer(const Duration(seconds: 10), () {
-      if (SettingsService.to.usageCount.value) unawaited(usage.sendIfDue());
-    });
+    Timer(const Duration(seconds: 10), () => unawaited(usage.sendIfDue()));
   }
 
   void _install() {
@@ -255,13 +247,10 @@ class CrashReportService extends GetxService {
     _handlePending(delay: const Duration(seconds: 2));
   }
 
-  /// Sends, or drops if crash reports are off in Settings (several errors at once: one send).
+  /// Sends what's waiting (several errors at once: one send).
   void _handlePending({required Duration delay}) {
     _sendSoon?.cancel();
-    _sendSoon = Timer(delay, () async {
-      if (!SettingsService.to.crashReports.value) return reporter.dropPending();
-      await sendNow();
-    });
+    _sendSoon = Timer(delay, sendNow);
   }
 
   Future<int> sendNow() async {
