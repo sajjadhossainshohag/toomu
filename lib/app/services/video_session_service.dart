@@ -164,7 +164,7 @@ class VideoSessionService extends GetxService {
     _video = VideoController(
       _player!,
       configuration: Platform.isAndroid
-          ? const VideoControllerConfiguration(hwdec: androidHwdec)
+          ? VideoControllerConfiguration(hwdec: _androidHwdecNow)
           : const VideoControllerConfiguration(),
     );
     _configure(_player!);
@@ -423,6 +423,12 @@ class VideoSessionService extends GetxService {
   /// 20-50 minutes; the copy costs a little memory bandwidth, not a CPU decode.
   static const androidHwdec = 'mediacodec-copy';
 
+  /// [androidHwdec], or the CPU when Hardware decoding is off (Settings, or after the phone's decoder crashed).
+  static String get _androidHwdecNow => !Get.isRegistered<SettingsService>() ||
+          SettingsService.to.videoHardwareDecoding.value
+      ? androidHwdec
+      : 'no';
+
   Future<void> logHealth(String after) async {
     final mpv = _player?.platform;
     if (mpv is! NativePlayer) return;
@@ -473,7 +479,8 @@ class VideoSessionService extends GetxService {
     }
     final mpv = p.platform;
     _badTimestamps = 0;
-    final hwdec = _hwdecBefore;
+    // Android: the decoder Settings asks for (also undoes the software fallback of the last video).
+    final hwdec = Platform.isAndroid ? _androidHwdecNow : _hwdecBefore;
     _hwdecBefore = null;
     if (mpv is NativePlayer) {
       if (hwdec != null) await mpv.setProperty('hwdec', hwdec).catchError((Object e) => debugPrint('[Video] hwdec: $e'));

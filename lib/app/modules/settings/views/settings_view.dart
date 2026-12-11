@@ -224,6 +224,15 @@ class SettingsView extends GetView<SettingsController> {
                         onTap: () => controller.settings
                             .setVideoBackgroundPlay(!controller.settings.videoBackgroundPlay.value),
                       ),
+                      if (Platform.isAndroid)
+                      AppRow(
+                        icon: Icons.memory_rounded,
+                        tint: ColorConstants.tileVideo,
+                        label: 'Hardware decoding',
+                        toggled: controller.settings.videoHardwareDecoding.value,
+                        onTap: () => controller.settings
+                            .setVideoHardwareDecoding(!controller.settings.videoHardwareDecoding.value),
+                      ),
                       AppRow(
                         icon: Icons.skip_next_rounded,
                         tint: ColorConstants.tileVideo,

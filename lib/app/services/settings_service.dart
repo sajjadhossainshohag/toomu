@@ -21,7 +21,9 @@ class SettingsService extends GetxService {
   /// Video player: a YouTube video that ends plays the first Up next video, like YouTube's Autoplay.
   final videoAutoplayNext = true.obs;
 
-  /// Test switch (Diagnostics): Android's decoder draws straight to the screen instead of copying every frame.
+  /// Video player (Android): decode with the phone's video decoder (MediaCodec); off = the CPU, as MX Player's
+  /// SW decoder. Turned off by itself after that decoder crashed the app (DiagnosticsService).
+  final videoHardwareDecoding = true.obs;
 
   final captureMedia = true.obs;
   final clipboardLinks = true.obs;
@@ -48,6 +50,7 @@ class SettingsService extends GetxService {
     videoBackgroundPlay.value = _storage.read<bool>(AppConstants.kVideoBackgroundPlay) ?? false;
     videoAutoPip.value = _storage.read<bool>(AppConstants.kVideoAutoPip) ?? true;
     videoAutoplayNext.value = _storage.read<bool>(AppConstants.kVideoAutoplayNext) ?? true;
+    videoHardwareDecoding.value = _storage.read<bool>(AppConstants.kVideoHardwareDecoding) ?? true;
     captureMedia.value = _storage.read<bool>(AppConstants.kCaptureMedia) ?? true;
     clipboardLinks.value = _storage.read<bool>(AppConstants.kClipboardLinks) ?? true;
     blockRedirects.value = _storage.read<bool>(AppConstants.kBlockRedirects) ?? true;
@@ -93,6 +96,11 @@ class SettingsService extends GetxService {
   void setVideoAutoPip(bool v) {
     videoAutoPip.value = v;
     _storage.write(AppConstants.kVideoAutoPip, v);
+  }
+
+  void setVideoHardwareDecoding(bool v) {
+    videoHardwareDecoding.value = v;
+    _storage.write(AppConstants.kVideoHardwareDecoding, v);
   }
 
   void setVideoAutoplayNext(bool v) {

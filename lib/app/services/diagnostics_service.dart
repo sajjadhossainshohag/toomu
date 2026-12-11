@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../core/utils/device_profile.dart';
+import 'settings_service.dart';
 import 'storage_service.dart';
 
 /// In-app log of the last few hundred diagnostic lines. Some phones (Honor,
@@ -39,7 +40,7 @@ class DiagnosticsService extends GetxService {
       add('device: ${i.manufacturer} ${i.model}, Android ${i.version.release} '
           '(SDK ${i.version.sdkInt}), ${i.supportedAbis.join('/')}, '
           '${i.physicalRamSize} MB RAM${DeviceProfile.lowEnd ? ' (low-end mode)' : ''}');
-      unawaited(_logExits());
+      unawaited(logExits());
     }
     return this;
   }
@@ -47,12 +48,21 @@ class DiagnosticsService extends GetxService {
   static const _channel = MethodChannel('toomu/diagnostics');
   static const _exitsSeenKey = 'diagnostics_exits_seen';
 
-  Future<void> _logExits() async {
+  @visibleForTesting
+  Future<void> logExits() async {
     try {
       final since = _storage.read<int>(_exitsSeenKey) ?? 0;
       final exits = (await _channel.invokeListMethod<Map>('exitsSince', {'since': since})) ?? const [];
       for (final e in exits.reversed) {
         add(exitLine(e));
+      }
+      if (exits.any(decoderCrash) && Get.isRegistered<SettingsService>()) {
+        final settings = SettingsService.to;
+        if (settings.videoHardwareDecoding.value) {
+          settings.setVideoHardwareDecoding(false);
+          add('[Video] the phone\'s video decoder crashed the app: software decoding from now on '
+              '(Settings → Video player → Hardware decoding)');
+        }
       }
       if (exits.isNotEmpty) {
         await _storage.write(_exitsSeenKey, exits.map((e) => e['time'] as int).reduce(max));
@@ -89,6 +99,14 @@ class DiagnosticsService extends GetxService {
   };
 
   static const _signals = {6: 'SIGABRT', 7: 'SIGBUS', 9: 'SIGKILL', 11: 'SIGSEGV'};
+
+  /// A native crash inside Android's own video decoder (MediaCodec, its stagefright or Codec2 libraries): a
+  /// phone bug Toomu can't fix, only avoid by decoding on the CPU. Seen on a HONOR ELI-AN00 (Android 16) after
+  /// 20-85 minutes of a long 1080p movie.
+  static bool decoderCrash(Map e) {
+    final trace = e['trace'] as String? ?? '';
+    return e['reason'] == 5 && RegExp(r'MediaCodec|libstagefright|libcodec2|CCodec').hasMatch(trace);
+  }
 
   static String exitLine(Map e) {
     final at = DateTime.fromMillisecondsSinceEpoch(e['time'] as int);
