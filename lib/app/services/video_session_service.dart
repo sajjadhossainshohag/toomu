@@ -371,6 +371,12 @@ class VideoSessionService extends GetxService {
     await openItem(next, start: at);
   }
 
+  /// Android's sound output, as in VLC: AudioTrack takes 5.1/7.1 and Android mixes it to the phone's stereo
+  /// (center and bass channels included, the phone's own sound effects applied) the way it does for VLC and
+  /// MX Player. media_kit's OpenSL ES output takes stereo only, so mpv mixed movies down itself and dropped the
+  /// bass (LFE) channel: thin sound, voices lower than in other players. OpenSL ES stays as the fallback.
+  static const androidAudioOptions = {'ao': 'audiotrack,opensles', 'audio-channels': 'auto'};
+
   /// mpv options media_kit doesn't set the way streams need them. Called
   /// right after the player is created and never awaited: these calls are
   /// queued behind the player's start-up just like `open()`, and ahead of
@@ -382,6 +388,7 @@ class VideoSessionService extends GetxService {
       mpv.setProperty(name, value).catchError((Object e) => debugPrint('[Video] mpv option $name: $e'));
     }
 
+    if (Platform.isAndroid) androidAudioOptions.forEach(set);
     // YouTube streams come through the local stream proxy, which may hold a
     // read for a while (fast links running out, waiting for yt-dlp's):
     // media_kit's 5 s would make mpv give up and reconnect in a loop.
