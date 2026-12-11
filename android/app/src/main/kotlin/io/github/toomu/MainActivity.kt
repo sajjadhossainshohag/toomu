@@ -600,21 +600,39 @@ class MainActivity : AudioServiceFragmentActivity() {
                     } else {
                         val since = call.argument<Number>("since")?.toLong() ?: 0L
                         val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
-                        result.success(
-                            am.getHistoricalProcessExitReasons(packageName, 0, 5)
-                                .filter { it.timestamp > since }
-                                .map {
-                                    mapOf(
-                                        "time" to it.timestamp,
-                                        "reason" to it.reason,
-                                        "status" to it.status,
-                                        "description" to it.description,
-                                        "importance" to it.importance,
-                                        "rssKb" to it.rss,
-                                        "process" to it.processName,
-                                    )
-                                },
-                        )
+                        val reports = java.io.File(filesDir, "crash_reports")
+                        // Off the main thread: a native crash's tombstone is read from a file.
+                        io.execute {
+                            val exits = runCatching {
+                                am.getHistoricalProcessExitReasons(packageName, 0, 5)
+                                    .filter { it.timestamp > since }
+                                    .map {
+                                        val trace = nativeTrace(it)
+                                        // Sent like any crash: where a native crash happened is otherwise lost.
+                                        if (trace != null) {
+                                            runCatching {
+                                                CrashFile.writeReport(
+                                                    reports,
+                                                    "Native crash: ${trace.text()}",
+                                                    trace.stack(),
+                                                    it.timestamp,
+                                                )
+                                            }
+                                        }
+                                        mapOf(
+                                            "time" to it.timestamp,
+                                            "reason" to it.reason,
+                                            "status" to it.status,
+                                            "description" to it.description,
+                                            "importance" to it.importance,
+                                            "rssKb" to it.rss,
+                                            "process" to it.processName,
+                                            "trace" to trace?.text(),
+                                        )
+                                    }
+                            }.getOrDefault(emptyList())
+                            main.post { result.success(exits) }
+                        }
                     }
                 }
                 "thermal" -> {
@@ -689,6 +707,13 @@ class MainActivity : AudioServiceFragmentActivity() {
     private val deleteRequestCode = 4711
     private var pendingDelete: MethodChannel.Result? = null
     private val deleteQueue = ArrayDeque<Uri>()
+    /** Android 12+: where a native crash happened, from its tombstone. */
+    private fun nativeTrace(exit: android.app.ApplicationExitInfo): Tombstone.Summary? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        if (exit.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) return null
+        return runCatching { exit.traceInputStream?.use { Tombstone.summarize(it.readBytes()) } }.getOrNull()
+    }
+
     private var askedUri: Uri? = null
     private val deleteBlocked = mutableListOf<Uri>() // kept across Android 10's one-file-at-a-time dialogs
 

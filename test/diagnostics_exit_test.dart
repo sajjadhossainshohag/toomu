@@ -34,4 +34,14 @@ void main() {
     expect(DiagnosticsService.heat(3), 'very hot (severe, slowed down)');
     expect(DiagnosticsService.heat(-1), 'unknown');
   });
+
+  test('a native crash says where it happened (the long video that stopped with "signal 0")', () {
+    final line = DiagnosticsService.exitLine({
+      ...exit(5),
+      'trace': 'SIGSEGV in thread mpv/vo: libmpv.so mp_image_unref+20 ← libc.so __pthread_start+64',
+    });
+    expect(line, endsWith('native crash (signal 0), in front, 812 MB — SIGSEGV in thread mpv/vo: '
+        'libmpv.so mp_image_unref+20 ← libc.so __pthread_start+64'));
+  });
 }
+

@@ -161,7 +161,12 @@ class VideoSessionService extends GetxService {
         bufferSize: DeviceProfile.lowEnd ? 16 << 20 : 32 << 20,
       ),
     );
-    _video = VideoController(_player!);
+    _video = VideoController(
+      _player!,
+      configuration: Platform.isAndroid
+          ? const VideoControllerConfiguration(hwdec: androidHwdec)
+          : const VideoControllerConfiguration(),
+    );
     _configure(_player!);
     _subs.addAll([
       player.stream.log.listen((l) => mpvLog('[mpv] ${l.level} ${l.prefix}: ${l.text.trim()}')),
@@ -405,17 +410,41 @@ class VideoSessionService extends GetxService {
     }
   }
 
+  /// Android's hardware decoding, copied into memory and drawn from there. mpv's direct path ("mediacodec",
+  /// media_kit's pick) decodes into the video surface, which doesn't exist yet when a file opens ("Both surface
+  /// and native_window are NULL", "Failed to flush codec") and was running each time long videos crashed after
+  /// 20-50 minutes; the copy costs a little memory bandwidth, not a CPU decode.
+  static const androidHwdec = 'mediacodec-copy';
+
   Future<void> logHealth(String after) async {
     final mpv = _player?.platform;
     if (mpv is! NativePlayer) return;
     try {
-      final shown = await mpv.getProperty('frame-drop-count');
-      final decoded = await mpv.getProperty('decoder-frame-drop-count');
-      debugPrint('[Video] after $after: frames dropped $shown (late to the screen), $decoded (decoder too slow); '
-          'phone ${await DiagnosticsService.heatNow()}');
+      debugPrint(healthLine(
+        after: after,
+        hwdec: await mpv.getProperty('hwdec-current'),
+        dropped: await mpv.getProperty('frame-drop-count'),
+        decoderDropped: await mpv.getProperty('decoder-frame-drop-count'),
+        memoryMb: ProcessInfo.currentRss >> 20,
+        heat: await DiagnosticsService.heatNow(),
+      ));
     } catch (e) {
       debugPrint('[Video] health unknown: $e');
     }
+  }
+
+  @visibleForTesting
+  static String healthLine({
+    required String after,
+    required String hwdec,
+    required String dropped,
+    required String decoderDropped,
+    required int memoryMb,
+    required String heat,
+  }) {
+    final decoder = hwdec.isEmpty || hwdec == 'no' ? 'software decoding (CPU)' : 'hardware decoding ($hwdec)';
+    return '[Video] after $after: $decoder; frames dropped $dropped (late to the screen), '
+        '$decoderDropped (decoder too slow); app memory $memoryMb MB; phone $heat';
   }
 
   /// Opens [item] in the player (at [start] if given): a file, or a stream

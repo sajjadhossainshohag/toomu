@@ -69,4 +69,30 @@ void main() {
     logged(() => warnings(s, 1));
     expect(hwdec, isEmpty);
   });
+
+  test('long playback leaves a health line: where it is, the decoder, dropped frames, memory and heat', () {
+    expect(
+      VideoSessionService.healthLine(
+        after: '40 min',
+        hwdec: 'mediacodec-copy',
+        dropped: '3',
+        decoderDropped: '0',
+        memoryMb: 512,
+        heat: 'warm (light)',
+      ),
+      '[Video] after 40 min: hardware decoding (mediacodec-copy); frames dropped 3 (late to the screen), '
+      '0 (decoder too slow); app memory 512 MB; phone warm (light)',
+    );
+    expect(
+      VideoSessionService.healthLine(after: '20 s', hwdec: 'no', dropped: '0', decoderDropped: '12', memoryMb: 300, heat: 'normal'),
+      contains('software decoding (CPU)'),
+    );
+  });
+
+  test('Android decodes in hardware without drawing straight into the video surface', () {
+    // mpv's direct path (hwdec=mediacodec) starts before Toomu's surface exists ("Both surface and native_window
+    // are NULL", "Failed to flush codec") and was running when long videos crashed after 20-50 minutes.
+    expect(VideoSessionService.androidHwdec, 'mediacodec-copy');
+  });
 }
+

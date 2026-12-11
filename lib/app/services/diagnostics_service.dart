@@ -100,9 +100,12 @@ class DiagnosticsService extends GetxService {
     final where = (e['importance'] as int? ?? 1000) <= 200 ? 'in front' : 'in background';
     final mb = ((e['rssKb'] as int? ?? 0) / 1024).round();
     final description = e['description'] as String?;
+    // Android 12+: where a native crash happened (its tombstone's crashing thread), else nothing to go on.
+    final trace = e['trace'] as String?;
     return '[Exit] last run ended ${two(at.month)}-${two(at.day)} ${two(at.hour)}:${two(at.minute)}:${two(at.second)}: '
         '${_reasons[reason] ?? 'reason $reason'}$signal, $where, $mb MB'
-        '${description == null || description.isEmpty ? '' : ' — $description'}';
+        '${description == null || description.isEmpty ? '' : ' — $description'}'
+        '${trace == null || trace.isEmpty ? '' : ' — $trace'}';
   }
 
   static String heat(int status) => switch (status) {

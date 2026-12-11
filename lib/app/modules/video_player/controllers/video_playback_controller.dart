@@ -235,7 +235,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   final _resume = VideoResumeRepository.instance;
   final List<StreamSubscription<dynamic>> _subs = [];
-  Timer? _hideTimer, _feedbackTimer, _rippleTimer, _resumeTimer, _saveTimer;
+  Timer? _hideTimer, _feedbackTimer, _rippleTimer, _resumeTimer, _saveTimer, _healthTimer;
   String? _savedKey;
   Duration? _savedAt;
 
@@ -295,6 +295,11 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     ]);
     if (!HostOs.isWindows) _platform.invokeMethod<bool>('pipSupported').then((v) => pipSupported.value = (v ?? false) && !_session.private);
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _savePosition(onlyIfMoved: true));
+    // Long playback: a line every 10 minutes (decoder, dropped frames, memory, heat), so a video that stops
+    // after an hour shows how the phone was doing before it did.
+    _healthTimer = Timer.periodic(const Duration(minutes: 10), (_) {
+      if (items.isNotEmpty && playing.value) unawaited(_session.logHealth('${position.value.inMinutes} min'));
+    });
     if (rejoined) {
       // Back from the mini bar: same file, keep playing where it is.
       playing.value = player.state.playing;
@@ -318,7 +323,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     for (final s in _subs) {
       s.cancel();
     }
-    for (final t in [_hideTimer, _feedbackTimer, _rippleTimer, _resumeTimer, _saveTimer, _tapWindowTimer]) {
+    for (final t in [_hideTimer, _feedbackTimer, _rippleTimer, _resumeTimer, _saveTimer, _healthTimer, _tapWindowTimer]) {
       t?.cancel();
     }
     WidgetsBinding.instance.removeObserver(this);
@@ -497,6 +502,10 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     if (item.isStream) {
       _logStart(sw);
     } else {
+      // Which decoder a file got (streams log it once they play).
+      Timer(const Duration(seconds: 5), () {
+        if (!isClosed && items.isNotEmpty && identical(current, item)) unawaited(_session.logDecoder());
+      });
       _watchFileLoad(item);
     }
     _syncPlatform(); // new title for the notification / PiP aspect

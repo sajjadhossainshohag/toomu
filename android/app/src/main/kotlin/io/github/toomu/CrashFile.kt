@@ -38,8 +38,22 @@ object CrashFile {
 
     fun json(error: Throwable, now: Long): String {
         val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
+        return json(error.toString(), trace, now)
+    }
+
+    fun json(message: String, trace: String, now: Long): String {
         val stack = if (trace.length > MAX_STACK) trace.substring(0, MAX_STACK) else trace
-        return """{"kind":"native","message":${quote(error.toString())},"stack":${quote(stack)},"time":$now}"""
+        return """{"kind":"native","message":${quote(message)},"stack":${quote(stack)},"time":$now}"""
+    }
+
+    /** A crash found after the fact (a native crash's tombstone), written like a Kotlin one. */
+    fun writeReport(dir: File, message: String, stack: String, time: Long): File? {
+        dir.mkdirs()
+        if ((dir.listFiles { f -> f.name.endsWith(".json") }?.size ?: 0) >= MAX_PENDING) return null
+        val file = File(dir, "$time-native.json")
+        if (file.exists()) return null
+        file.writeText(json(message, stack, time))
+        return file
     }
 
     /** A JSON string (org.json isn't available to unit tests). */
