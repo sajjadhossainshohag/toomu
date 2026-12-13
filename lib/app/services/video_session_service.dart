@@ -306,6 +306,9 @@ class VideoSessionService extends GetxService {
   void Function(String hwdec)? debugHwdec;
 
   @visibleForTesting
+  void Function(String af)? debugAf;
+
+  @visibleForTesting
   void mpvLog(String line) {
     // Repeated frame timestamps: Android's hardware decoder breaks on some videos (picture lags or goes black,
     // audio plays on). Reopening only helps until it breaks again.
@@ -313,8 +316,19 @@ class VideoSessionService extends GetxService {
       if (++_badTimestamps == _softwareAfter) unawaited(_softwareDecode());
       if (_badTimestamps > 3) return;
     }
+    // mpv turns the sound off when an audio filter (YouTube's loudness) can't start: drop the filter instead.
+    if (line.contains('Audio filter initialized failed')) unawaited(_dropAudioFilter());
     if (line != _lastMpvLog) debugPrint(line);
     _lastMpvLog = line;
+  }
+
+  Future<void> _dropAudioFilter() async {
+    debugPrint('[Video] audio filter failed: playing without it, so the sound stays on');
+    final debug = debugAf;
+    if (debug != null) return debug('');
+    final mpv = _player?.platform;
+    if (mpv is! NativePlayer) return;
+    await mpv.setProperty('af', '').catchError((Object e) => debugPrint('[Video] audio filter: $e'));
   }
 
   Future<void> _softwareDecode() async {

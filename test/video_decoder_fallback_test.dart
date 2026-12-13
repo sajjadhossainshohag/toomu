@@ -64,6 +64,14 @@ void main() {
     expect(lines.where((l) => l.contains('Invalid video timestamp')).length, lessThanOrEqualTo(3));
   });
 
+  testWidgets('a video whose audio filter fails to start gets its sound back', (tester) async {
+    final (s, _) = await session(tester);
+    final af = <String>[];
+    s.debugAf = af.add;
+    logged(() => s.mpvLog('[mpv] error cplayer: Audio filter initialized failed!'));
+    expect(af, [''], reason: 'mpv turns the sound off when its audio filter fails');
+  });
+
   testWidgets('one timestamp warning after a seek keeps hardware decoding', (tester) async {
     final (s, hwdec) = await session(tester);
     logged(() => warnings(s, 1));

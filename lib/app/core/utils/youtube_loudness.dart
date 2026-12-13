@@ -1,3 +1,5 @@
+import 'dart:math';
+
 /// YouTube's loudness normalization. Its player answer says how loud each video is compared with YouTube's
 /// level (`playerConfig.audioConfig.loudnessDb`), and YouTube turns a louder video down by that much (never
 /// up), so one video isn't much louder than the next. Toomu does the same.
@@ -22,10 +24,12 @@ abstract class YoutubeLoudness {
     return db == null || db <= 0 ? 0 : -db;
   }
 
-  /// mpv's audio filter for [videoId]: empty when nothing needs changing.
+  /// mpv's audio filter for [videoId]: empty when nothing needs changing. The option is named and the gain
+  /// is a plain factor: the phone's mpv refused the short form "volume=-3.95dB" ("No option name near
+  /// '-3.95dB'") and then played with no sound.
   static String mpvFilter(String? videoId) {
     final gain = gainDb(videoId);
-    return gain == 0 ? '' : 'lavfi=[volume=${gain.toStringAsFixed(2)}dB]';
+    return gain == 0 ? '' : 'lavfi=[volume=volume=${pow(10, gain / 20).toStringAsFixed(4)}]';
   }
 
   static void clear() => _db.clear();
