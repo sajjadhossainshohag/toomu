@@ -50,6 +50,7 @@ class ToomuApp extends StatelessWidget {
         themeMode: settings.themeMode.value,
         initialRoute: AppPages.initial,
         getPages: AppPages.routes,
+        unknownRoute: AppPages.unknownRoute,
         defaultTransition: AppPages.motion(Transition.cupertino),
         builder: (_, child) => Stack(children: <Widget>[child!, const FloatingVideo()]),
       ),

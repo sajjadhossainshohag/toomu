@@ -58,6 +58,9 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- Toomu reads VIEW/SEND intents itself (toomu/intents): Flutter must not turn a content:// link's
+                 path into the first route (no page matches it: the app crashed on start). -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -71,6 +74,7 @@
             android:label="Toomu Player"
             android:icon="@mipmap/ic_launcher"
             android:exported="true">
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -88,6 +92,7 @@
             android:label="Download with Toomu"
             android:icon="@mipmap/ic_launcher"
             android:exported="true">
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>

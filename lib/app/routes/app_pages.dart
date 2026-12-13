@@ -32,6 +32,10 @@ class AppPages {
 
   static Transition motion(Transition t) => DeviceProfile.reduceMotion ? Transition.noTransition : t;
 
+  /// Where a route no page matches goes: home. Android can start the app on one (an "Open with" link's path
+  /// made the first route), and GetX had no fallback ("Null check operator used on a null value").
+  static GetPage<dynamic> get unknownRoute => routes.first;
+
   static final routes = <GetPage<dynamic>>[
     GetPage(
       name: _Paths.home,
