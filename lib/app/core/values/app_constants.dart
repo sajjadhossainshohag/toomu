@@ -55,7 +55,9 @@ abstract class AppConstants {
   static const kVideoBackgroundPlay = 'video_background_play';
   static const kVideoAutoPip = 'video_auto_pip';
   static const kVideoAutoplayNext = 'video_autoplay_next';
+  /// Earlier switch (Settings → Video player → Hardware decoding); read once to carry its "off" over.
   static const kVideoHardwareDecoding = 'video_hardware_decoding';
+  static const kDecoderCrashedOn = 'video_decoder_crashed_on';
   static const kCaptureMedia = 'browser_capture_media';
   static const kClipboardLinks = 'clipboard_links';
   static const kUsagePingDay = 'usage_ping_day';

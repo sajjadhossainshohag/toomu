@@ -1,13 +1,19 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 
 abstract class DeviceProfile {
   static AndroidDeviceInfo? android;
   static bool lowEnd = false;
 
   static int get androidSdk => android?.version.sdkInt ?? 0;
+
+  /// The phone's system build (Android's fingerprint): changes with every system update.
+  static String get systemBuild => debugSystemBuild ?? android?.fingerprint ?? '';
+
+  @visibleForTesting
+  static String? debugSystemBuild;
 
   static bool get reduceMotion =>
       PlatformDispatcher.instance.accessibilityFeatures.disableAnimations;

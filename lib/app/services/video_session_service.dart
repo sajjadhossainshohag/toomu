@@ -437,9 +437,9 @@ class VideoSessionService extends GetxService {
   /// 20-50 minutes; the copy costs a little memory bandwidth, not a CPU decode.
   static const androidHwdec = 'mediacodec-copy';
 
-  /// [androidHwdec], or the CPU when Hardware decoding is off (Settings, or after the phone's decoder crashed).
+  /// [androidHwdec], or the CPU after the phone's decoder crashed on this system version (SettingsService).
   static String get _androidHwdecNow => !Get.isRegistered<SettingsService>() ||
-          SettingsService.to.videoHardwareDecoding.value
+          SettingsService.to.hardwareDecoding
       ? androidHwdec
       : 'no';
 

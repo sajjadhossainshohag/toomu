@@ -58,10 +58,10 @@ class DiagnosticsService extends GetxService {
       }
       if (exits.any(decoderCrash) && Get.isRegistered<SettingsService>()) {
         final settings = SettingsService.to;
-        if (settings.videoHardwareDecoding.value) {
-          settings.setVideoHardwareDecoding(false);
-          add('[Video] the phone\'s video decoder crashed the app: software decoding from now on '
-              '(Settings → Video player → Hardware decoding)');
+        if (settings.hardwareDecoding) {
+          settings.noteDecoderCrash();
+          add('[Video] the phone\'s video decoder crashed the app: software decoding on this Android version '
+              '(hardware again after a system update)');
         }
       }
       if (exits.isNotEmpty) {

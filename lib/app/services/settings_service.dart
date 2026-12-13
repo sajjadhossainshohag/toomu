@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../core/utils/device_profile.dart';
 import '../core/values/app_constants.dart';
 import 'storage_service.dart';
 
@@ -21,9 +22,17 @@ class SettingsService extends GetxService {
   /// Video player: a YouTube video that ends plays the first Up next video, like YouTube's Autoplay.
   final videoAutoplayNext = true.obs;
 
-  /// Video player (Android): decode with the phone's video decoder (MediaCodec); off = the CPU, as MX Player's
-  /// SW decoder. Turned off by itself after that decoder crashed the app (DiagnosticsService).
-  final videoHardwareDecoding = true.obs;
+  /// The system build (DeviceProfile.systemBuild) on which the phone's own video decoder crashed the app.
+  String? _decoderCrashedOn;
+
+  /// Video player (Android), chosen by itself: the phone's video decoder (MediaCodec), unless it crashed the app
+  /// on this system version; then the CPU, as MX Player's SW decoder, until a system update (which may fix it).
+  bool get hardwareDecoding => _decoderCrashedOn != DeviceProfile.systemBuild;
+
+  void noteDecoderCrash() {
+    _decoderCrashedOn = DeviceProfile.systemBuild;
+    _storage.write(AppConstants.kDecoderCrashedOn, _decoderCrashedOn);
+  }
 
   final captureMedia = true.obs;
   final clipboardLinks = true.obs;
@@ -50,7 +59,11 @@ class SettingsService extends GetxService {
     videoBackgroundPlay.value = _storage.read<bool>(AppConstants.kVideoBackgroundPlay) ?? false;
     videoAutoPip.value = _storage.read<bool>(AppConstants.kVideoAutoPip) ?? true;
     videoAutoplayNext.value = _storage.read<bool>(AppConstants.kVideoAutoplayNext) ?? true;
-    videoHardwareDecoding.value = _storage.read<bool>(AppConstants.kVideoHardwareDecoding) ?? true;
+    _decoderCrashedOn = _storage.read<String>(AppConstants.kDecoderCrashedOn);
+    if (_storage.read<bool>(AppConstants.kVideoHardwareDecoding) == false) {
+      if (_decoderCrashedOn == null) noteDecoderCrash(); // the earlier switch was off: keep it so for now
+      _storage.remove(AppConstants.kVideoHardwareDecoding);
+    }
     captureMedia.value = _storage.read<bool>(AppConstants.kCaptureMedia) ?? true;
     clipboardLinks.value = _storage.read<bool>(AppConstants.kClipboardLinks) ?? true;
     blockRedirects.value = _storage.read<bool>(AppConstants.kBlockRedirects) ?? true;
@@ -96,11 +109,6 @@ class SettingsService extends GetxService {
   void setVideoAutoPip(bool v) {
     videoAutoPip.value = v;
     _storage.write(AppConstants.kVideoAutoPip, v);
-  }
-
-  void setVideoHardwareDecoding(bool v) {
-    videoHardwareDecoding.value = v;
-    _storage.write(AppConstants.kVideoHardwareDecoding, v);
   }
 
   void setVideoAutoplayNext(bool v) {
