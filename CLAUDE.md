@@ -56,7 +56,7 @@ Every fix ships with a regression test so the issue can't come back: write the t
 **YouTube.** `YoutubeProvider.fastLinks` is a fast lookup without yt-dlp (~0.3 s, whole-file links when available); `YtDlpService` is the fallback and the Android downloader, auto-updating yt-dlp from GitHub daily, with extra args from remote config. `StreamProxy` (127.0.0.1) sits between players and YouTube: it slices requests into ≤ ~10 MB `range=` pieces (YouTube throttles or 403s large ranges), matches the link's IP version, and swaps fast-lookup links for yt-dlp's mid-playback. Android yt-dlp downloads are routed through it too (`routeInfoJson`).
 
 **Downloads (`DownloadService`).** One queue, sources in `DownloadTask.source`:
-- `youtube`: yt-dlp (fast-lookup info JSON first, client fallbacks after).
+- `youtube`: yt-dlp (fast-lookup info JSON first, client fallbacks after; YouTube rate-limiting the network (HTTP 429, `YtDlpService.isRateLimited`) stops the fallbacks: one try with the signed-in account, else an error saying so).
 - `direct`: own engine, 10 MB chunks over N connections, resumable, end-game splitting of the slowest piece; browser downloads carry the page's User-Agent/Referer and fresh WebView cookies.
 - `tiktok` / `stream`: yt-dlp on the URL (HLS/DASH manifest or page).
 - Network errors mark a task "Connection lost" and it auto-resumes when a real connection works again; expired browser links offer "Refresh link" (reopens the page in `BrowserController` with the task and matches the recaptured file).

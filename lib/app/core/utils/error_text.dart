@@ -32,6 +32,10 @@ abstract class ErrorText {
         l.contains('inappropriate for some users')) {
       return 'This video is age-restricted. Sign in to YouTube (the button at the top of Settings) to watch or download it.';
     }
+    if (l.contains('http error 429') || l.contains('too many requests')) {
+      return 'YouTube is limiting this network for a while (too many requests). Try again later or switch between '
+          'Wi-Fi and mobile data. Sign in to YouTube (top of Settings) can help.';
+    }
     // "Sign in to confirm you're not a bot" — not every "sign in to
     // confirm…" (that's also how YouTube asks for your age).
     if (l.contains('not a bot')) {

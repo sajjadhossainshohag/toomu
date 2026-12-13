@@ -400,9 +400,17 @@ class YtDlpService extends GetxService {
     ];
   }
 
+  /// YouTube limiting the whole network (HTTP 429): every client fails the same way, and more tries only keep
+  /// the limit going. Its "not a bot" error that follows isn't client-specific then.
+  static bool isRateLimited(String stderr) {
+    final e = stderr.toLowerCase();
+    return e.contains('http error 429') || e.contains('too many requests');
+  }
+
   /// Errors where another client may succeed (vs. private/removed videos).
   static bool isRetryable(String stderr) {
     final e = stderr.toLowerCase();
+    if (isRateLimited(e)) return false;
     // Age-restricted: only a signed-in adult account gets these (yt-dlp
     // already tried its embedded-player workaround); other clients can't.
     if (isAgeRestricted(e)) return false;
@@ -518,8 +526,9 @@ class YtDlpService extends GetxService {
       // The file can't be written: no other client can help.
       if (localFileProblem(result.err) != null) return result;
       // Age-restricted (yt-dlp's embedded-player workaround already tried):
-      // only the signed-in account can get it; other clients can't.
-      if (isAgeRestricted(result.err)) {
+      // only the signed-in account can get it; other clients can't. Rate limited: the network is refused,
+      // whatever the client; a signed-in account may still get through.
+      if (isAgeRestricted(result.err) || isRateLimited(result.err)) {
         return _withAccount(
           id,
           args,
@@ -538,7 +547,7 @@ class YtDlpService extends GetxService {
     return result;
   }
 
-  /// Age-restricted [url]: one more run with the user's YouTube sign-in
+  /// Age-restricted or rate-limited [url]: one more run with the user's YouTube sign-in
   /// (yt-dlp then picks its own clients for accounts). [failed] is returned
   /// when nobody is signed in.
   Future<YtDlpResult> _withAccount(
@@ -554,7 +563,8 @@ class YtDlpService extends GetxService {
     final account = YoutubeAccountService.to;
     if (!account.signedIn.value) return failed;
     debugPrint(
-      '[yt-dlp] age-restricted; trying with the signed-in YouTube account',
+      '[yt-dlp] ${isRateLimited(failed.err) ? 'YouTube is limiting this network' : 'age-restricted'}; '
+      'trying with the signed-in YouTube account',
     );
     final sw = Stopwatch()..start();
     final run = await _runWatched(
