@@ -15,6 +15,7 @@ import '../../../widgets/option_sheet.dart';
 import '../controllers/video_playback_controller.dart';
 import 'player_tap_area.dart';
 import 'watch_details.dart';
+import '../../../services/watch_together_service.dart';
 
 /// Full-screen MX-style player.
 class VideoPlayerView extends GetView<VideoPlaybackController> {
@@ -338,6 +339,15 @@ class _FullControls extends GetView<VideoPlaybackController> {
                                         )
                                       : const SizedBox.shrink(),
                                 ),
+                                if (!controller.isPrivate)
+                                  Obx(
+                                    () => _IconAction(
+                                      icon: Icons.groups_rounded,
+                                      onTap: controller.watchTogether,
+                                      tooltip: 'Watch together',
+                                      active: WatchTogetherService.to.role.value != TogetherRole.none,
+                                    ),
+                                  ),
                                 _IconAction(icon: Icons.audiotrack_rounded, onTap: controller.pickAudioTrack, tooltip: 'Audio'),
                                 _IconAction(icon: Icons.subtitles_rounded, onTap: controller.pickSubtitle, tooltip: 'Subtitles'),
                                 _IconAction(icon: Icons.screen_rotation_rounded, onTap: controller.rotate, tooltip: 'Rotate'),

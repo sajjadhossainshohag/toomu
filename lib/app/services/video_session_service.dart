@@ -655,9 +655,15 @@ class VideoSessionService extends GetxService {
   }
 
   /// Unloads the video; the player itself stays for the next one.
+  /// Called whenever the video session ends (watch together ends its room then).
+  final onSessionEnd = <void Function()>[];
+
   void _endSession() {
     if (!_active) return;
     _active = false;
+    for (final f in onSessionEnd.toList()) {
+      f();
+    }
     // _videoOff stays: mpv keeps video off for later files too, so the next video must turn it back on.
     _player?.stop();
     _outsideBuild(() => playing.value = false);

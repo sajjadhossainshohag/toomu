@@ -12,6 +12,7 @@ import '../../../widgets/top_fade.dart';
 import '../../private_folder/controllers/private_folder_controller.dart';
 import '../controllers/videos_controller.dart';
 import 'widgets/video_tile.dart';
+import '../../watch_together/views/watch_together_sheet.dart';
 
 class VideosView extends GetView<VideosController> {
   const VideosView({super.key});
@@ -30,6 +31,11 @@ class VideosView extends GetView<VideosController> {
             title: 'Videos',
             subtitle: '${controller.total} videos on this device',
             actions: <Widget>[
+              const HeaderAction(
+                icon: Icons.groups_rounded,
+                tooltip: 'Watch together',
+                onTap: WatchTogetherSheet.show,
+              ),
               const HeaderAction(
                 icon: Icons.lock_outline_rounded,
                 tooltip: 'Private folder',

@@ -28,6 +28,7 @@ import 'watch_details_controller.dart';
 import '../../../core/utils/subtitles.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' show ClosedCaptionTrackInfo;
 import '../../../core/utils/chapters.dart';
+import '../../watch_together/views/watch_together_sheet.dart';
 
 /// What to play: a list (e.g. a folder) and where to start.
 class VideoPlaylist {
@@ -874,6 +875,15 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       }
     }
     Get.back();
+  }
+
+  bool get isPrivate => _session.private;
+
+  /// Watch together: start a room with this video, join a friend's, or see who's in it.
+  Future<void> watchTogether() async {
+    _hideTimer?.cancel();
+    await WatchTogetherSheet.show(fromPlayer: true);
+    _scheduleHide();
   }
 
   Future<void> pickSpeed() async {

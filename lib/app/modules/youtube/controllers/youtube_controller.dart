@@ -1138,6 +1138,12 @@ class YoutubeController extends GetxController {
     );
   }
 
+  /// Watch together: a friend's YouTube video by its id, in the open player when there is one. Doesn't wait
+  /// for the player (opening it waits until it closes).
+  void watchById(String id, String title) => unawaited(
+        _watch(id, title, replace: Get.isRegistered<VideoPlaybackController>(), beforeOpen: () {}),
+      );
+
   Future<void> watchBack() => _watchedBefore.isEmpty ? Future.value() : watchInPlace(_watchedBefore.removeLast());
 
   /// Opens the player as fast as possible: yt-dlp's links when it already
