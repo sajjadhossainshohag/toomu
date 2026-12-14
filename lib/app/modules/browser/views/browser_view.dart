@@ -395,10 +395,12 @@ class _TopBar extends StatelessWidget {
                       child: TextField(
                         controller: tab.address,
                         focusNode: tab.addressFocus,
-                        keyboardType: TextInputType.url,
+                        // The phone's normal keyboard (its languages, voice typing, emoji, clipboard and
+                        // suggestions). TextInputType.url and enableSuggestions: false gave a
+                        // password-style English-only layout. No autocorrect: it would change addresses.
+                        keyboardType: TextInputType.text,
                         textInputAction: TextInputAction.go,
                         autocorrect: false,
-                        enableSuggestions: false,
                         // Incognito: the keyboard doesn't learn what's typed (Gboard shows its incognito mode).
                         enableIMEPersonalizedLearning: !tab.incognito,
                         onChanged: tab.onAddressChanged,

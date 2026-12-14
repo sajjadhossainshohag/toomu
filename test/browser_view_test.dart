@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:toomu/app/core/utils/device_profile.dart';
@@ -62,6 +63,19 @@ void main() {
     await open(tester);
     expect(tester.takeException(), isNull);
     expect(find.byType(NewTabPage), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+  });
+  testWidgets('the address bar opens the phone\'s normal keyboard, not a password-style one', (tester) async {
+    // enableSuggestions: false made Flutter mark the field as a visible password, so keyboards
+    // showed an English-only layout without voice typing, emoji, clipboard or suggestions.
+    await open(tester);
+    await tester.tap(find.widgetWithText(TextField, 'Search Google or type web address'));
+    await tester.pump();
+    final setClient = tester.testTextInput.log.lastWhere((c) => c.method == 'TextInput.setClient');
+    final config = (setClient.arguments as List)[1] as Map;
+    expect((config['inputType'] as Map)['name'], 'TextInputType.text');
+    expect(config['enableSuggestions'], isTrue);
+    expect(config['inputAction'], TextInputAction.go.toString());
     await tester.pump(const Duration(seconds: 1));
   });
 }
