@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import '../../../../core/utils/decode_size.dart';
 import '../../../../core/theme/color_constants.dart';
 import '../../../../core/theme/design_metrics.dart';
 import '../../../../widgets/track_artwork.dart';
@@ -75,13 +76,22 @@ class ShortTile extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            CachedNetworkImage(
-              imageUrl: video.thumbnails.highResUrl,
-              fit: BoxFit.cover,
-              memCacheWidth: (120 * scale * MediaQuery.devicePixelRatioOf(context)).round(),
-              placeholder: (_, _) => const ArtworkPlaceholder(size: 120, radius: 0, icon: Icons.smart_display_rounded),
-              errorWidget: (_, _, _) =>
-                  const ArtworkPlaceholder(size: 120, radius: 0, icon: Icons.smart_display_rounded),
+            // An upright tile covered by a wide thumbnail: decoded by the tile's height (by a fixed width it was
+            // ~3× blurry).
+            LayoutBuilder(
+              builder: (context, box) {
+                final decode = context.decodeCover(box.biggest);
+                return CachedNetworkImage(
+                  imageUrl: video.thumbnails.highResUrl,
+                  fit: BoxFit.cover,
+                  memCacheWidth: decode.width,
+                  memCacheHeight: decode.height,
+                  placeholder: (_, _) =>
+                      const ArtworkPlaceholder(size: 120, radius: 0, icon: Icons.smart_display_rounded),
+                  errorWidget: (_, _, _) =>
+                      const ArtworkPlaceholder(size: 120, radius: 0, icon: Icons.smart_display_rounded),
+                );
+              },
             ),
             const DecoratedBox(
               decoration: BoxDecoration(

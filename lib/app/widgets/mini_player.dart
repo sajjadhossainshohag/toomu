@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../core/utils/decode_size.dart';
 import '../core/theme/brand_colors.dart';
 import '../core/theme/color_constants.dart';
 import '../core/theme/design_metrics.dart';
@@ -183,7 +184,8 @@ class _VideoMiniBar extends StatelessWidget {
                           : CachedNetworkImage(
                               imageUrl: item.thumbnailUrl!,
                               fit: BoxFit.cover,
-                              memCacheWidth: (64 * scale * MediaQuery.devicePixelRatioOf(context)).round(),
+                              memCacheWidth: context.decodeCover(Size(64 * scale, 40 * scale)).width,
+                              memCacheHeight: context.decodeCover(Size(64 * scale, 40 * scale)).height,
                               errorWidget: (_, _, _) =>
                                   const ArtworkPlaceholder(size: 64, radius: 0, icon: Icons.movie_rounded),
                             ))
@@ -191,7 +193,13 @@ class _VideoMiniBar extends StatelessWidget {
                         future: VideoThumbCache.load(item.id!),
                         builder: (_, snap) => snap.data == null
                             ? const ArtworkPlaceholder(size: 64, radius: 0, icon: Icons.movie_rounded)
-                            : Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true),
+                            : Image.memory(
+                                snap.data!,
+                                fit: BoxFit.cover,
+                                // A phone's own video can be upright: bound so any shape still covers.
+                                cacheWidth: context.decodeCoverAnyShape(Size(64 * scale, 40 * scale)).width,
+                                gaplessPlayback: true,
+                              ),
                       ),
               ),
             ),

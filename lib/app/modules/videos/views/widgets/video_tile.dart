@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/utils/decode_size.dart';
 import '../../../../core/theme/color_constants.dart';
 import '../../../../core/theme/design_metrics.dart';
 import '../../../../core/utils/formatters.dart';
@@ -121,6 +122,8 @@ class _Thumb extends StatelessWidget {
                     : Image.memory(
                         snap.data!,
                         fit: BoxFit.cover,
+                        // The phone's own videos: upright ones too.
+                        cacheWidth: context.decodeCoverAnyShape(Size(w, h)).width,
                         gaplessPlayback: true,
                       ),
               )

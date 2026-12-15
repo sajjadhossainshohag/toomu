@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/decode_size.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../address.dart';
 
@@ -49,6 +50,8 @@ class SiteIcon extends StatelessWidget {
         width: s,
         height: s,
         fit: BoxFit.contain,
+        memCacheWidth: context.decodeContain(Size.square(s)).width,
+        memCacheHeight: context.decodeContain(Size.square(s)).height,
         fadeInDuration: Duration.zero,
         placeholder: (_, _) => letter,
         errorWidget: (_, _, _) => letter,

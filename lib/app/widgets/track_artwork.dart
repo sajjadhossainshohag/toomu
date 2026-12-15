@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../core/utils/decode_size.dart';
 import '../core/theme/brand_colors.dart';
 import '../core/theme/color_constants.dart';
 import '../core/theme/design_metrics.dart';
@@ -32,6 +33,8 @@ class TrackArtwork extends StatelessWidget {
     final Widget placeholder = ArtworkPlaceholder(size: size, radius: radius);
     final Track? t = track;
 
+    // Bound by the height: a 16:9 thumbnail covering the square stays sharp (by the width it was 1.8× blurry).
+    final decode = context.decodeCover(Size.square(s));
     Widget child;
     if (t?.artworkUrl != null) {
       child = CachedNetworkImage(
@@ -39,7 +42,8 @@ class TrackArtwork extends StatelessWidget {
         width: s,
         height: s,
         fit: BoxFit.cover,
-        memCacheWidth: (s * MediaQuery.devicePixelRatioOf(context)).round(),
+        memCacheWidth: decode.width,
+        memCacheHeight: decode.height,
         placeholder: (_, _) => placeholder,
         errorWidget: (_, _, _) => placeholder,
       );
@@ -54,6 +58,8 @@ class TrackArtwork extends StatelessWidget {
             width: s,
             height: s,
             fit: BoxFit.cover,
+            cacheWidth: decode.width,
+            cacheHeight: decode.height,
             gaplessPlayback: true,
             errorBuilder: (_, _, _) => placeholder,
           );

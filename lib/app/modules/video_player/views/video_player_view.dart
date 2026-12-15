@@ -1,7 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -10,7 +11,9 @@ import '../../../core/theme/brand_colors.dart';
 import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../core/utils/chapters.dart';
+import '../../../core/utils/decode_size.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../widgets/obx_select.dart';
 import '../../../widgets/option_sheet.dart';
 import '../../../services/data_saver_service.dart';
 import '../../../widgets/data_saver_badge.dart';
@@ -22,6 +25,12 @@ import '../../../services/watch_together_service.dart';
 /// Full-screen MX-style player.
 class VideoPlayerView extends GetView<VideoPlaybackController> {
   const VideoPlayerView({super.key});
+
+  /// The seek bar's own layer and the playing time: all that a position report builds again.
+  @visibleForTesting
+  static const progressKey = ValueKey('player-progress');
+  @visibleForTesting
+  static const timeKey = ValueKey('player-time');
 
   @override
   Widget build(BuildContext context) {
@@ -427,7 +436,7 @@ class _FullControls extends GetView<VideoPlaybackController> {
                           Row(
                             children: <Widget>[
                               _IconAction(icon: Icons.lock_open_rounded, onTap: controller.toggleLock, tooltip: 'Lock'),
-                              const Expanded(child: _ChapterButton()),
+                              const Expanded(child: RepaintBoundary(child: _ChapterButton())),
                               Obx(
                                 () => _IconAction(
                                   icon: controller.fit.value.icon,
@@ -448,23 +457,65 @@ class _FullControls extends GetView<VideoPlaybackController> {
   }
 }
 
-/// The player reports its position a few times a second; in between, the bar moves on by itself (from
-/// the last report at the playback rate) so it glides like MX instead of stepping. Only while playing with
-/// the controls up: otherwise there is no ticker and no frame each tick.
-class _SeekBar extends StatefulWidget {
+/// The seek bar and the times beside it. Only its moving parts follow the position, each in its own layer: the
+/// bar ([VideoPlayerView.progressKey]) up to 10 times a second, the time when its second changes; nothing
+/// around them (the controls, the video) is built or painted again for it.
+class _SeekBar extends GetView<VideoPlaybackController> {
   const _SeekBar();
 
+  static const time = TextStyle(
+    color: Colors.white,
+    fontSize: 12.5,
+    fontWeight: FontWeight.w600,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
   @override
-  State<_SeekBar> createState() => _SeekBarState();
+  Widget build(BuildContext context) => Row(
+    children: <Widget>[
+      RepaintBoundary(
+        child: ObxSelect<int>(
+          key: VideoPlayerView.timeKey,
+          select: () => controller.position.value.inSeconds,
+          builder: (_, s) => Text(Formatters.duration(Duration(seconds: s)), style: time),
+        ),
+      ),
+      const Expanded(child: RepaintBoundary(key: VideoPlayerView.progressKey, child: _SeekSlider())),
+      Obx(() => Text(Formatters.duration(controller.duration.value), style: time)),
+    ],
+  );
 }
 
-class _SeekBarState extends State<_SeekBar> with SingleTickerProviderStateMixin {
+/// How often the bar is drawn between position reports, so it glides like MX instead of stepping: once per
+/// device pixel it moves (at most once per screen frame). Most videos are long enough that a report (10 a
+/// second) moves it less than a pixel, and then there is nothing between reports (null).
+@visibleForTesting
+abstract final class SeekGlide {
+  static Duration? every({required Duration total, required double trackPixels, required double rate}) {
+    if (total <= Duration.zero || trackPixels <= 0 || rate <= 0) return null;
+    final perPixel = total.inMicroseconds / trackPixels / rate;
+    if (perPixel >= VideoPlaybackController.positionEvery.inMicroseconds) return null;
+    return Duration(microseconds: math.max(perPixel, 1e6 / 120).round());
+  }
+}
+
+class _SeekSlider extends StatefulWidget {
+  const _SeekSlider();
+
+  @override
+  State<_SeekSlider> createState() => _SeekSliderState();
+}
+
+class _SeekSliderState extends State<_SeekSlider> {
   final controller = Get.find<VideoPlaybackController>();
-  late final Ticker _ticker = createTicker(_onTick);
-  Duration _now = Duration.zero; // the ticker's clock
-  Duration _reportedAt = Duration.zero;
-  Duration? _reported;
   late final List<Worker> _workers;
+  Timer? _glide;
+  Duration? _glideEvery;
+  Duration _reportedAt = Duration.zero; // frame time of the last report
+  Duration? _reported;
+
+  /// The track's length in device pixels, from the last layout.
+  double _trackPixels = 0;
 
   /// The finger is on the bar: its chapter grows and a bubble shows where it lands.
   bool _dragging = false;
@@ -480,9 +531,8 @@ class _SeekBarState extends State<_SeekBar> with SingleTickerProviderStateMixin 
         controller.seekPreview,
         controller.inPip,
       ])
-        ever(rx, (_) => _syncTicker()),
+        ever(rx, (_) => _syncGlide(redraw: true)),
     ];
-    _syncTicker();
   }
 
   bool get _gliding =>
@@ -492,109 +542,110 @@ class _SeekBarState extends State<_SeekBar> with SingleTickerProviderStateMixin 
       controller.seekPreview.value == null &&
       !controller.inPip.value;
 
-  void _syncTicker() {
+  /// [redraw]: not called from a build, so a bar left ahead by a stopped glide can be drawn at its report.
+  void _syncGlide({bool redraw = false}) {
     if (!mounted) return;
-    if (_gliding && !_ticker.isActive) {
-      _now = Duration.zero;
-      _reported = null; // start from the next report
-      _ticker.start();
-    } else if (!_gliding && _ticker.isActive) {
-      _ticker.stop();
-    }
+    final every = _gliding
+        ? SeekGlide.every(total: controller.duration.value, trackPixels: _trackPixels, rate: controller.rate.value)
+        : null;
+    if (every == _glideEvery) return;
+    final wasGliding = _glide != null;
+    _glide?.cancel();
+    _glideEvery = every;
+    // Gliding again (played after a pause, buffered): the time is counted from the next frame, not from the
+    // last report before the pause (the bar jumped a second ahead).
+    if (!wasGliding) _reported = null;
+    // Stopped (paused, buffering, controls hidden): the bar goes back to the last report instead of staying
+    // where the glide had taken it.
+    if (wasGliding && every == null && redraw) setState(() {});
+    _glide = every == null
+        ? null
+        : Timer.periodic(every, (_) {
+            if (mounted) setState(() {});
+          });
   }
-
-  void _onTick(Duration elapsed) => setState(() => _now = elapsed);
 
   @override
   void dispose() {
     for (final w in _workers) {
       w.dispose();
     }
-    _ticker.dispose();
+    _glide?.cancel();
     super.dispose();
   }
 
   /// Where the bar is drawn: the last report, plus the time since it while gliding (never more than a
   /// second ahead, in case the player stalls without saying so).
   double _shownMs(Duration pos, double total) {
+    final now = SchedulerBinding.instance.currentSystemFrameTimeStamp;
     if (_reported != pos) {
       _reported = pos;
-      _reportedAt = _now;
+      _reportedAt = now;
     }
     var ms = pos.inMilliseconds.toDouble();
-    if (_ticker.isActive) {
-      final ahead = ((_now - _reportedAt).inMicroseconds / 1000 * controller.rate.value).clamp(0.0, 1000.0);
-      ms += ahead;
+    if (_glide != null) {
+      ms += ((now - _reportedAt).inMicroseconds / 1000 * controller.rate.value).clamp(0.0, 1000.0);
     }
     return ms.clamp(0, total).toDouble();
   }
 
   @override
   Widget build(BuildContext context) {
-    const time = TextStyle(
-      color: Colors.white,
-      fontSize: 12.5,
-      fontWeight: FontWeight.w600,
-      fontFeatures: [FontFeature.tabularFigures()],
-    );
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     return Obx(() {
       final total = controller.duration.value.inMilliseconds.toDouble();
       final pos = _shownMs(controller.position.value, total);
       final chapters = controller.chapters.toList();
       final preview = controller.seekPreview.value;
       final segmented = chapters.length >= 2 && total > 0;
-      return Row(
-        children: <Widget>[
-          Text(Formatters.duration(controller.position.value), style: time),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) => Stack(
-                clipBehavior: Clip.none,
-                children: <Widget>[
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: BrandColors.of(context).accent,
-                      inactiveTrackColor: Colors.white24,
-                      thumbColor: Colors.white,
-                      trackShape: segmented
-                          ? ChapterTrackShape(
-                              [for (final c in chapters.skip(1)) c.start.inMilliseconds / total],
-                              focus: _dragging ? Chapters.indexAt(chapters, preview ?? controller.position.value) : null,
-                            )
-                          : null,
-                    ),
-                    child: Slider(
-                      value: total <= 0 ? 0 : pos,
-                      max: total <= 0 ? 1 : total,
-                      onChangeStart: total <= 0 ? null : (_) => setState(() => _dragging = true),
-                      onChanged: total <= 0
-                          ? null
-                          : (v) => controller.previewSeek(
-                              Chapters.snap(chapters, Duration(milliseconds: v.round()), controller.duration.value),
-                            ),
-                      onChangeEnd: total <= 0
-                          ? null
-                          : (v) {
-                              setState(() => _dragging = false);
-                              controller.seekTo(
-                                Chapters.snap(chapters, Duration(milliseconds: v.round()), controller.duration.value),
-                              );
-                            },
-                    ),
-                  ),
-                  if (_dragging && preview != null && total > 0)
-                    SeekBubble(
-                      width: box.maxWidth,
-                      fraction: (preview.inMilliseconds / total).clamp(0.0, 1.0),
-                      time: Formatters.duration(preview),
-                      chapter: segmented ? controller.chapterAt(preview)?.title : null,
-                    ),
-                ],
+      return LayoutBuilder(
+        builder: (context, box) {
+          _trackPixels = math.max(0.0, box.maxWidth - 2 * SeekBubble.inset) * dpr;
+          _syncGlide(); // the length, rate or track changed
+          return Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  activeTrackColor: BrandColors.of(context).accent,
+                  inactiveTrackColor: Colors.white24,
+                  thumbColor: Colors.white,
+                  trackShape: segmented
+                      ? ChapterTrackShape(
+                          [for (final c in chapters.skip(1)) c.start.inMilliseconds / total],
+                          focus: _dragging ? Chapters.indexAt(chapters, preview ?? controller.position.value) : null,
+                        )
+                      : null,
+                ),
+                child: Slider(
+                  value: total <= 0 ? 0 : pos,
+                  max: total <= 0 ? 1 : total,
+                  onChangeStart: total <= 0 ? null : (_) => setState(() => _dragging = true),
+                  onChanged: total <= 0
+                      ? null
+                      : (v) => controller.previewSeek(
+                          Chapters.snap(chapters, Duration(milliseconds: v.round()), controller.duration.value),
+                        ),
+                  onChangeEnd: total <= 0
+                      ? null
+                      : (v) {
+                          setState(() => _dragging = false);
+                          controller.seekTo(
+                            Chapters.snap(chapters, Duration(milliseconds: v.round()), controller.duration.value),
+                          );
+                        },
+                ),
               ),
-            ),
-          ),
-          Text(Formatters.duration(controller.duration.value), style: time),
-        ],
+              if (_dragging && preview != null && total > 0)
+                SeekBubble(
+                  width: box.maxWidth,
+                  fraction: (preview.inMilliseconds / total).clamp(0.0, 1.0),
+                  time: Formatters.duration(preview),
+                  chapter: segmented ? controller.chapterAt(preview)?.title : null,
+                ),
+            ],
+          );
+        },
       );
     });
   }
@@ -674,7 +725,13 @@ class _AudioOnlyCover extends GetView<VideoPlaybackController> {
             if (art != null)
               Opacity(
                 opacity: 0.35,
-                child: Image.network(art, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+                child: Image.network(
+                  art,
+                  fit: BoxFit.cover,
+                  cacheWidth: context.decodeCover(MediaQuery.sizeOf(context)).width,
+                  cacheHeight: context.decodeCover(MediaQuery.sizeOf(context)).height,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
               ),
             const Center(
               child: Column(
@@ -782,40 +839,44 @@ class _ChapterButton extends GetView<VideoPlaybackController> {
     if (pick != null) controller.seekTo(pick.start);
   }
 
+  // Built again when the chapter changes, not on each position report.
   @override
-  Widget build(BuildContext context) => Obx(() {
-    if (controller.chapters.length < 2) return const SizedBox.shrink();
-    final c = controller.chapterAt(controller.seekPreview.value ?? controller.position.value);
-    if (c == null) return const SizedBox.shrink();
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Tooltip(
-        message: 'Chapters',
-        child: InkWell(
-          onTap: _pick,
-          borderRadius: BorderRadius.circular(8),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const Text('•  ', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                Flexible(
-                  child: Text(
-                    c.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+  Widget build(BuildContext context) => ObxSelect<Chapter?>(
+    select: () => controller.chapters.length < 2
+        ? null
+        : controller.chapterAt(controller.seekPreview.value ?? controller.position.value),
+    builder: (context, c) {
+      if (c == null) return const SizedBox.shrink();
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Tooltip(
+          message: 'Chapters',
+          child: InkWell(
+            onTap: _pick,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const Text('•  ', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  Flexible(
+                    child: Text(
+                      c.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
                   ),
-                ),
-                const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 18),
-              ],
+                  const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 18),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 }
 
 /// YouTube's chapters panel: each chapter with its picture (when YouTube has one), title and start time; the
@@ -875,6 +936,8 @@ class ChaptersSheet extends StatelessWidget {
                                   : Image.network(
                                       c.thumb!,
                                       fit: BoxFit.cover,
+                                      cacheWidth: context.decodeCover(const Size(112, 63)).width,
+                                      cacheHeight: context.decodeCover(const Size(112, 63)).height,
                                       errorBuilder: (_, _, _) => const SizedBox.shrink(),
                                     ),
                             ),

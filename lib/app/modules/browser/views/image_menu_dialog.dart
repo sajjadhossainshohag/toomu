@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/utils/decode_size.dart';
 import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../image_menu.dart';
@@ -165,11 +166,26 @@ class ImageThumb extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget placeholder(BuildContext _, Object _, StackTrace? _) =>
         Center(child: Icon(Icons.image_outlined, color: iconColor));
-    if (image.isWebLink) {
-      return Image.network(image.src, headers: image.headers, fit: fit, errorBuilder: placeholder);
-    }
-    final Uint8List? bytes = decodeDataImage(image.src)?.bytes;
-    if (bytes != null) return Image.memory(bytes, fit: fit, errorBuilder: placeholder);
-    return placeholder(context, '', null);
+    final Uint8List? bytes = image.isWebLink ? null : decodeDataImage(image.src)?.bytes;
+    if (!image.isWebLink && bytes == null) return placeholder(context, '', null);
+    // A page's picture can be a 4000 px photo (48 MB decoded) for a 56 px header: decoded at the box's size
+    // (shape unknown: taken as landscape, most web pictures are).
+    return LayoutBuilder(
+      builder: (context, box) {
+        final d = fit == BoxFit.cover
+            ? context.decodeCover(box.biggest, aspect: 4 / 3)
+            : context.decodeContain(box.biggest, aspect: 4 / 3);
+        return bytes == null
+            ? Image.network(
+                image.src,
+                headers: image.headers,
+                fit: fit,
+                cacheWidth: d.width,
+                cacheHeight: d.height,
+                errorBuilder: placeholder,
+              )
+            : Image.memory(bytes, fit: fit, cacheWidth: d.width, cacheHeight: d.height, errorBuilder: placeholder);
+      },
+    );
   }
 }

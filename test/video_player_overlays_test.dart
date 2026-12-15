@@ -170,7 +170,41 @@ void main() {
 
   double sliderValue(WidgetTester tester) => tester.widget<Slider>(find.byType(Slider)).value;
 
-  testWidgets('the seek bar glides while playing instead of jumping 4 times a second', (tester) async {
+  testWidgets('a short clip\'s seek bar glides between position reports instead of stepping', (tester) async {
+    final c = await open(tester);
+    c
+      ..duration.value = const Duration(seconds: 15)
+      ..position.value = const Duration(seconds: 5)
+      ..playing.value = true
+      ..controlsVisible.value = true;
+    await tester.pump();
+    expect(sliderValue(tester), 5000);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(sliderValue(tester), closeTo(5100, 40), reason: 'it moves on between the position updates');
+
+    // The next update from the player: it carries on from there.
+    c.position.value = const Duration(seconds: 6);
+    await tester.pump();
+    expect(sliderValue(tester), closeTo(6000, 20));
+
+    c.playing.value = false;
+    await tester.pump();
+    final paused = sliderValue(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(sliderValue(tester), paused, reason: 'paused: it stays put');
+    expect(tester.binding.transientCallbackCount, 0, reason: 'paused: no frame each tick');
+
+    // Hidden while playing: the bar is not drawn between reports.
+    c.controlsVisible.value = false;
+    c.playing.value = true;
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(sliderValue(tester), paused, reason: 'hidden: the bar does not glide');
+    c.playing.value = false;
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('a long video\'s seek bar waits for the position reports: no frames between them', (tester) async {
     final c = await open(tester);
     c
       ..duration.value = const Duration(minutes: 10)
@@ -178,31 +212,12 @@ void main() {
       ..playing.value = true
       ..controlsVisible.value = true;
     await tester.pump();
-    expect(sliderValue(tester), 60000);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(sliderValue(tester), closeTo(60200, 40), reason: 'it moves on between the position updates');
-
-    // The next update from the player: it carries on from there.
-    c.position.value = const Duration(seconds: 61);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(sliderValue(tester), 60000, reason: 'a report moves it less than a pixel: nothing to glide');
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: 'no frame until the next report');
+    c.position.value = const Duration(milliseconds: 60100);
     await tester.pump();
-    expect(sliderValue(tester), closeTo(61000, 20));
-
-    c.playing.value = false;
-    await tester.pump();
-    final paused = sliderValue(tester);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(sliderValue(tester), paused, reason: 'paused: it stays put');
-
-    expect(tester.binding.transientCallbackCount, 0, reason: 'paused: no frame each tick');
-
-    // Hidden while playing: no more frame callbacks than hidden and paused (the bar's ticker is off).
-    c.controlsVisible.value = false;
-    await tester.pump(const Duration(seconds: 1));
-    final pausedHidden = tester.binding.transientCallbackCount;
-    c.playing.value = true;
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.binding.transientCallbackCount, pausedHidden, reason: 'hidden: the bar does not tick');
+    expect(sliderValue(tester), 60100);
     c.playing.value = false;
     await tester.pump(const Duration(seconds: 4));
   });
