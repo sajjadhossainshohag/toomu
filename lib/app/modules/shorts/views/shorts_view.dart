@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../../core/utils/decode_size.dart';
 import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../services/video_session_service.dart';
@@ -58,7 +59,9 @@ class _ShortPage extends GetView<ShortsController> {
           CachedNetworkImage(
             imageUrl: v.thumbnails.highResUrl,
             fit: BoxFit.cover,
-            memCacheWidth: (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round(),
+            // Upright screen, wide thumbnail: bound by the height (by the width it was ~4× blurry).
+            memCacheWidth: context.decodeCover(MediaQuery.sizeOf(context)).width,
+            memCacheHeight: context.decodeCover(MediaQuery.sizeOf(context)).height,
             errorWidget: (_, _, _) => const SizedBox.shrink(),
           ),
           if (live)

@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../../core/utils/decode_size.dart';
 import '../../../../core/theme/color_constants.dart';
 import '../../../../core/theme/design_metrics.dart';
 import '../../../../core/utils/formatters.dart';
@@ -273,7 +274,8 @@ class _Thumb extends StatelessWidget {
                 : CachedNetworkImage(
                     imageUrl: url,
                     fit: BoxFit.cover,
-                    memCacheWidth: (84 * scale * MediaQuery.devicePixelRatioOf(context)).round(),
+                    memCacheWidth: context.decodeCover(Size(84 * scale, 56 * scale)).width,
+                    memCacheHeight: context.decodeCover(Size(84 * scale, 56 * scale)).height,
                     errorWidget: (_, _, _) =>
                         ArtworkPlaceholder(size: 84, radius: 0, icon: icon),
                   ),

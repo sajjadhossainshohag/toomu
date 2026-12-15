@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../core/utils/device_profile.dart';
+import '../core/utils/frame_stats.dart';
 import 'settings_service.dart';
 import 'storage_service.dart';
 
@@ -42,6 +43,8 @@ class DiagnosticsService extends GetxService {
           '${i.physicalRamSize} MB RAM${DeviceProfile.lowEnd ? ' (low-end mode)' : ''}');
       unawaited(logExits());
     }
+    // "[Display] 120 Hz", then "[Perf] …" frame times every 10 minutes while shown and when hidden.
+    FrameStatsLog.start();
     return this;
   }
 

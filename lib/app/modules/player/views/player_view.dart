@@ -8,12 +8,17 @@ import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../services/audio_player_service.dart';
+import '../../../widgets/obx_select.dart';
 import '../../../widgets/round_icon_button.dart';
 import '../../../widgets/track_artwork.dart';
 import '../controllers/player_controller.dart';
 
 class PlayerView extends GetView<PlayerController> {
   const PlayerView({super.key});
+
+  /// The playing time under the seek bar (built again once a second, not on each position report).
+  @visibleForTesting
+  static const timeKey = ValueKey('music-time');
 
   @override
   Widget build(BuildContext context) {
@@ -200,68 +205,76 @@ class _SeekBar extends StatelessWidget {
     final Color ink = ColorConstants.textOn(context.isDark);
     final audio = controller.audio;
 
-    return Obx(() {
-      final total = audio.duration.value.inMilliseconds.toDouble();
-      final pos = controller.dragValue.value ??
-          audio.position.value.inMilliseconds.clamp(0, total).toDouble();
-      final a = audio.abStart.value, b = audio.abEnd.value;
-      final TextStyle time = TextStyle(
-        fontSize: 12 * scale,
-        fontWeight: FontWeight.w600,
-        color: ink.withValues(alpha: 0.55),
-        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-      );
-      return Padding(
-        padding: EdgeInsets.symmetric(horizontal: 12 * scale),
-        child: Column(
-          children: <Widget>[
-            Stack(
-              alignment: Alignment.center,
-              children: <Widget>[
-                if (a != null && total > 0)
-                  Positioned.fill(
-                    child: LayoutBuilder(builder: (_, c) {
-                      final w = c.maxWidth - 32 * scale;
-                      final start = a.inMilliseconds / total;
-                      final end = (b?.inMilliseconds ?? a.inMilliseconds) / total;
-                      return Stack(children: <Widget>[
-                        Positioned(
-                          left: 16 * scale + w * start,
-                          width: (w * (end - start)).clamp(2, w).toDouble(),
-                          top: c.maxHeight / 2 - 6 * scale,
-                          height: 12 * scale,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: ColorConstants.warning.withValues(alpha: 0.35),
-                              borderRadius: BorderRadius.circular(4 * scale),
+    final TextStyle time = TextStyle(
+      fontSize: 12 * scale,
+      fontWeight: FontWeight.w600,
+      color: ink.withValues(alpha: 0.55),
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
+    // The bar follows the position (up to 10 times a second) in its own layer; the times change once a second.
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: 12 * scale),
+      child: Column(
+        children: <Widget>[
+          RepaintBoundary(
+            child: Obx(() {
+              final total = audio.duration.value.inMilliseconds.toDouble();
+              final pos = controller.dragValue.value ??
+                  audio.position.value.inMilliseconds.clamp(0, total).toDouble();
+              final a = audio.abStart.value, b = audio.abEnd.value;
+              return Stack(
+                alignment: Alignment.center,
+                children: <Widget>[
+                  if (a != null && total > 0)
+                    Positioned.fill(
+                      child: LayoutBuilder(builder: (_, c) {
+                        final w = c.maxWidth - 32 * scale;
+                        final start = a.inMilliseconds / total;
+                        final end = (b?.inMilliseconds ?? a.inMilliseconds) / total;
+                        return Stack(children: <Widget>[
+                          Positioned(
+                            left: 16 * scale + w * start,
+                            width: (w * (end - start)).clamp(2, w).toDouble(),
+                            top: c.maxHeight / 2 - 6 * scale,
+                            height: 12 * scale,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: ColorConstants.warning.withValues(alpha: 0.35),
+                                borderRadius: BorderRadius.circular(4 * scale),
+                              ),
                             ),
                           ),
-                        ),
-                      ]);
-                    }),
+                        ]);
+                      }),
+                    ),
+                  Slider(
+                    value: total <= 0 ? 0 : pos,
+                    max: total <= 0 ? 1 : total,
+                    onChanged: total <= 0 ? null : controller.onSeekChanged,
+                    onChangeEnd: total <= 0 ? null : controller.onSeekEnd,
                   ),
-                Slider(
-                  value: total <= 0 ? 0 : pos,
-                  max: total <= 0 ? 1 : total,
-                  onChanged: total <= 0 ? null : controller.onSeekChanged,
-                  onChangeEnd: total <= 0 ? null : controller.onSeekEnd,
+                ],
+              );
+            }),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12 * scale),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                ObxSelect<int>(
+                  key: PlayerView.timeKey,
+                  select: () =>
+                      (controller.dragValue.value ?? audio.position.value.inMilliseconds.toDouble()).round() ~/ 1000,
+                  builder: (_, s) => Text(Formatters.duration(Duration(seconds: s)), style: time),
                 ),
+                Obx(() => Text(Formatters.duration(audio.duration.value), style: time)),
               ],
             ),
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: 12 * scale),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Text(Formatters.duration(Duration(milliseconds: pos.round())), style: time),
-                  Text(Formatters.duration(audio.duration.value), style: time),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    });
+          ),
+        ],
+      ),
+    );
   }
 }
 

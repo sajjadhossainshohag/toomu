@@ -7,7 +7,13 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.util.Rational
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
+import android.content.IntentFilter
+import android.hardware.display.DisplayManager
+import android.os.PowerManager
+import android.view.Display
 import android.content.ContentUris
 import android.content.Intent
 import android.net.Uri
@@ -130,6 +136,62 @@ class MainActivity : AudioServiceFragmentActivity() {
                 it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        applyDisplayRate()
+    }
+
+    // ------------------------------------------------------------ display refresh rate
+
+    /** The last "[Display] …" line (Dart reads the first one; later changes are sent to its log). */
+    private var displayLine: String? = null
+
+    private fun currentDisplay(): android.view.Display? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+    }.getOrNull()
+
+    private fun Display.Mode.toRate() = DisplayRate.Mode(modeId, physicalWidth, physicalHeight, refreshRate)
+
+    /** The fastest mode at the screen's resolution (see [DisplayRate]); the system's choice on battery saver. */
+    private fun applyDisplayRate() {
+        val d = currentDisplay() ?: return
+        val modes = d.supportedModes.map { it.toRate() }
+        val current = d.mode.toRate()
+        val powerSave = (getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode
+        val picked = DisplayRate.pick(modes, current, powerSave)
+        val id = picked?.id ?: 0
+        if (window.attributes.preferredDisplayModeId != id) {
+            window.attributes = window.attributes.also { it.preferredDisplayModeId = id }
+        }
+        val line = DisplayRate.line(modes, current, picked, powerSave)
+        if (line != displayLine) {
+            if (displayLine != null) videoChannel?.invokeMethod("log", line)
+            displayLine = line
+        }
+    }
+
+    /** A resolution switched in the phone's settings, or another screen (foldables): asked again. */
+    private val displayChanges = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == currentDisplay()?.displayId) applyDisplayRate()
+        }
+    }
+
+    private val powerSaveChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = applyDisplayRate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyDisplayRate()
+        (getSystemService(DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(displayChanges, main)
+        registerReceiver(powerSaveChanges, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+    }
+
+    override fun onPause() {
+        (getSystemService(DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayChanges)
+        runCatching { unregisterReceiver(powerSaveChanges) }
+        super.onPause()
     }
 
     private var intents: MethodChannel? = null
@@ -634,6 +696,11 @@ class MainActivity : AudioServiceFragmentActivity() {
                             main.post { result.success(exits) }
                         }
                     }
+                }
+                // The "[Display] 120 Hz" line and the rate the screen runs at now (the frame budget of "[Perf]").
+                "display" -> {
+                    applyDisplayRate()
+                    result.success(mapOf("line" to displayLine, "hz" to currentDisplay()?.refreshRate?.toDouble()))
                 }
                 "thermal" -> {
                     val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager

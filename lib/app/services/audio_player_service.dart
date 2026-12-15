@@ -144,7 +144,9 @@ class AudioPlayerService extends GetxService {
     final stream = visible || abEnd.value != null
         ? player.createPositionStream(
             steps: 800,
-            minPeriod: const Duration(milliseconds: 16),
+            // At most 10 a second: the bar moves less than a pixel per report on a song, and each report
+            // builds the bar again (A-B repeat checks its end as often, so it overshoots by at most 0.1 s).
+            minPeriod: const Duration(milliseconds: 100),
             maxPeriod: const Duration(milliseconds: 200),
           )
         : player.createPositionStream(

@@ -13,6 +13,7 @@ import 'package:volume_controller/volume_controller.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/frame_probe.dart';
 import '../../../core/utils/host_os.dart';
+import '../../../core/utils/throttle.dart';
 import '../../../core/values/app_constants.dart';
 import '../../../data/models/video_item.dart';
 import '../../../data/repositories/video_resume_repository.dart';
@@ -107,6 +108,10 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   final playing = false.obs;
   final buffering = false.obs;
   final position = Duration.zero.obs;
+
+  /// How often [position] follows the playing video while the controls are up.
+  static const positionEvery = Duration(milliseconds: 100);
+  late final _positionThrottle = Throttle<Duration>((v) => position.value = v, interval: positionEvery);
   final duration = Duration.zero.obs;
   final rate = 1.0.obs;
 
@@ -265,14 +270,17 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
         _syncPlatform();
       }),
       player.stream.buffering.listen((v) => buffering.value = v),
-      // mpv reports the position every frame; the seek bar and time only
-      // need a few updates a second (once a second while hidden).
+      // mpv reports the position every frame; the seek bar and time need at most 10 updates a second (once a
+      // second while hidden). The last report always gets through: paused, the bar shows where it stopped.
       player.stream.position.listen((v) {
         if (seekPreview.value != null) return;
-        final step = controlsVisible.value && !inPip.value
-            ? const Duration(milliseconds: 250)
-            : const Duration(seconds: 1);
-        if ((v - position.value).abs() >= step) position.value = v;
+        final every = controlsVisible.value && !inPip.value ? positionEvery : const Duration(seconds: 1);
+        if (every != _positionThrottle.interval) {
+          _positionThrottle
+            ..interval = every
+            ..cancel(); // the controls just came up: this report shows at once, not after the hidden wait
+        }
+        _positionThrottle.add(v);
       }),
       player.stream.duration.listen((v) {
         duration.value = v;
@@ -328,6 +336,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     }
     WidgetsBinding.instance.removeObserver(this);
     _liveSeek.cancel();
+    _positionThrottle.cancel();
     if (!HostOs.isWindows) _platform.invokeMethod<void>('updatePip', {'autoEnter': false, 'playing': false});
     // Background play on + playing → the audio continues after leaving the
     // player (notification + mini bar); otherwise the session ends.
@@ -688,12 +697,14 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     _lastSeekAt = now;
     final base = chained ? position.value : player.state.position;
     final target = _clampPosition(base + Duration(seconds: seconds));
+    _positionThrottle.cancel();
     position.value = target;
     player.seek(target);
   }
 
   void seekTo(Duration d) {
     seekPreview.value = null;
+    _positionThrottle.cancel();
     position.value = d;
     _liveSeek.end(d);
     _scheduleHide();
@@ -707,6 +718,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       if (Chapters.indexAt(chapters, d) != from) unawaited(HapticFeedback.selectionClick());
     }
     seekPreview.value = d;
+    _positionThrottle.cancel();
     position.value = d;
     _hideTimer?.cancel();
     _liveSeek.drag(d);
