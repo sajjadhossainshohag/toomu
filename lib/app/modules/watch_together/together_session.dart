@@ -139,7 +139,7 @@ class HostSession {
     room.sendState(PlayState(
       playing: player.playing,
       position: player.position,
-      at: DateTime.now().millisecondsSinceEpoch,
+      at: RoomClock.now(),
       rate: player.rate,
     ));
   }

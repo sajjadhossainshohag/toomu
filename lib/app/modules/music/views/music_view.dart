@@ -14,6 +14,7 @@ import '../../../widgets/segmented_tabs.dart';
 import '../../../widgets/selection_header.dart';
 import '../../../widgets/swipe_tab_view.dart';
 import '../../../widgets/top_fade.dart';
+import '../../jora_speaker/views/jora_speaker_sheet.dart';
 import '../controllers/music_controller.dart';
 import 'widgets/collection_tile.dart';
 import 'widgets/song_tile.dart';
@@ -36,6 +37,11 @@ class MusicView extends GetView<MusicController> {
             title: 'Music',
             subtitle: '${controller.totalSongs} songs on this device',
             actions: <Widget>[
+              const HeaderAction(
+                icon: Icons.speaker_group_rounded,
+                tooltip: 'Jora Speaker',
+                onTap: JoraSpeakerSheet.show,
+              ),
               HeaderAction(
                 icon: Icons.sort_rounded,
                 tooltip: 'Sort',

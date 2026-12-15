@@ -70,7 +70,7 @@ class WatchTogetherService extends GetxService {
     debugPrint('[Together] hosting on ${addresses.join(', ')}:${room.port}');
   }
 
-  Future<List<FoundRoom>> findRooms() => RoomFinder.scan();
+  Future<List<FoundRoom>> findRooms() => RoomFinder.scan(kind: RoomKind.watch);
 
   /// Joins a room found nearby, or one at an [address] the friend read out.
   Future<bool> join(String address, int port) async {
@@ -90,7 +90,7 @@ class WatchTogetherService extends GetxService {
     role.value = TogetherRole.guest;
     unawaited(link.ended.then((_) {
       if (identical(_link, link)) {
-        showSnack('Watch together', '${hostName.value ?? 'Your friend'} ended the room.');
+        showSnack('Watch together', roomEndedText(link.endReason, hostName.value));
         unawaited(leave());
       }
     }));
@@ -100,7 +100,7 @@ class WatchTogetherService extends GetxService {
 
   /// Tries the room ports at an address typed by hand.
   Future<bool> joinAddress(String address) async {
-    final found = await RoomFinder.scan(hosts: [address.trim()]);
+    final found = await RoomFinder.scan(hosts: [address.trim()], kind: RoomKind.watch);
     return found.isNotEmpty && await join(found.first.address, found.first.port);
   }
 
