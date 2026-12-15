@@ -84,6 +84,16 @@ class _FakeAccount extends AccountFeed {
 
   @override
   Future<AccountFeedPage> subscriptions() async => AccountFeedPage(this, [_video('subsVid0001', 'From a channel')], null);
+
+  /// Each category (by its token) answers these videos; others nothing.
+  final chipVideos = <String, List<Video>>{};
+  final chipsAsked = <String>[];
+
+  @override
+  Future<AccountFeedPage> chip(AccountChip chip) async {
+    chipsAsked.add(chip.label);
+    return AccountFeedPage(this, chipVideos[chip.token] ?? const [], null);
+  }
 }
 
 void main() {
@@ -209,6 +219,45 @@ void main() {
     expect(yt.feed.map((v) => v.id.value), ['myHomeVid01', 'myHomeVid02']);
     expect(search.queries, isEmpty);
     expect(yt.feedError.value, isNull);
+  });
+
+  test('signed-in Home is not one kind of video: YouTube\'s own home is mixed with New to you and another topic', () async {
+    // Users: after signing in, Home always showed one type of video (YouTube's recommendations
+    // follow the watch history), never the variety of YouTube's own home.
+    YoutubeAccountService.to.signedIn.value = true;
+    final account = _FakeAccount(
+      (feed) async => AccountFeedPage(
+        feed,
+        [for (var i = 0; i < 6; i++) _video('homeVid000$i', 'Song $i')],
+        null,
+        chips: const [
+          AccountChip('Music', 'MUSIC'),
+          AccountChip('Mixes', 'MIXES'),
+          AccountChip('Cricket', 'CRICKET'),
+          AccountChip('Cooking', 'COOKING'),
+          AccountChip('New to you', 'NEW'),
+        ],
+      ),
+    );
+    String kind(String id) => id.substring(0, 4);
+    account.chipVideos.addAll({
+      for (final t in ['MUSIC', 'MIXES', 'CRICKET', 'COOKING', 'NEW'])
+        t: [for (var i = 0; i < 6; i++) _video('${t.toLowerCase().padRight(4, 'x').substring(0, 4)}Vid000$i', '$t $i')],
+    });
+    final topics = <String>{};
+    for (var seed = 1; seed <= 6; seed++) {
+      account.chipsAsked.clear();
+      final yt = open(seed: seed, search: _FakeSearch(), account: account);
+      await yt.loadFeed();
+      final ids = yt.feed.map((v) => v.id.value).toList();
+      expect(ids.first, 'homeVid0000', reason: "YouTube's own recommendations still lead");
+      expect(ids.toSet(), hasLength(ids.length));
+      expect(ids.take(6).map(kind).toSet().length, greaterThanOrEqualTo(3), reason: 'launch $seed: $ids');
+      expect(ids.map(kind), contains('newx'), reason: "YouTube's New to you is part of Home");
+      expect(account.chipsAsked, isNot(contains('Mixes')), reason: 'mixes are not videos');
+      topics.addAll(account.chipsAsked.where((c) => c != 'New to you'));
+    }
+    expect(topics.length, greaterThanOrEqualTo(2), reason: 'the extra topic changes between launches: $topics');
   });
 
   test('signed-in user still gets a varied feed when their YouTube home fails', () async {

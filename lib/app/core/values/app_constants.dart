@@ -51,6 +51,9 @@ abstract class AppConstants {
 
   /// Searches the last "For you" feed mixed; the next one picks others.
   static const kFeedTopics = 'home_feed_topics';
+
+  /// The account's categories the last signed-in Home mixed in; the next one picks others.
+  static const kHomeMixTopics = 'home_mix_topics';
   static const kBubbleEnabled = 'floating_button_enabled';
   static const kVideoBackgroundPlay = 'video_background_play';
   static const kVideoAutoPip = 'video_auto_pip';

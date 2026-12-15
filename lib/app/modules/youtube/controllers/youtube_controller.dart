@@ -213,7 +213,10 @@ class YoutubeController extends GetxController {
   ];
 
   /// The account's Home; its first answer also brings the account's
-  /// categories. No recommendations (watch history off) or failing
+  /// categories. YouTube's recommendations follow the watch history, so on
+  /// their own they soon show one kind of video: Home mixes in YouTube's
+  /// "New to you" and others of the account's categories ([_homeMix]), as
+  /// YouTube's own home does. No recommendations (watch history off) or failing
   /// (offline, expired sign-in, YouTube changed its page) → the varied
   /// search-based feed instead; pull to refresh tries the account again.
   Future<FeedPage?> _accountHome() async {
@@ -246,7 +249,36 @@ class YoutubeController extends GetxController {
           ),
       ]);
     }
-    return home;
+    final mix = _homeMix(home.chips);
+    if (mix.isEmpty) return home;
+    final page = home;
+    final byLabel = {for (final c in mix) c.label: c};
+    return MixedFeedPage.load(
+      ['', ...byLabel.keys],
+      (label) async => label.isEmpty ? page : _account.chip(byLabel[label]!),
+      grace: homeMixGrace,
+    );
+  }
+
+  /// Categories of the account mixed into Home besides its recommendations.
+  static const homeMixCount = 2;
+
+  /// How long Home waits for the mixed-in categories (its own page is there).
+  static const homeMixGrace = Duration(seconds: 1);
+
+  /// "New to you" (YouTube's own exploration) and topic categories, a
+  /// different topic each time; mixes, live and the like aren't topics.
+  List<AccountChip> _homeMix(List<AccountChip> chips) {
+    final newToYou = chips.where((c) => c.label == 'New to you').take(1).toList();
+    final topics = {for (final c in chips) if (!_notTopics.contains(c.label)) c.label: c};
+    final picked = FeedMix.pickTopics(
+      pool: topics.keys,
+      random: _random,
+      avoid: (_storage.read<List>(AppConstants.kHomeMixTopics) ?? const []).whereType<String>(),
+      count: homeMixCount - newToYou.length,
+    );
+    unawaited(_storage.write(AppConstants.kHomeMixTopics, picked));
+    return [...newToYou, for (final t in picked) topics[t]!];
   }
 
   bool _searchFallback = false;
