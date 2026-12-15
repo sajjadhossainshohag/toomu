@@ -16,6 +16,7 @@ import 'package:toomu/app/modules/video_player/controllers/watch_details_control
 import 'package:toomu/app/modules/video_player/views/video_player_view.dart';
 import 'package:toomu/app/modules/video_player/views/watch_details.dart';
 import 'package:toomu/app/modules/youtube/controllers/youtube_controller.dart';
+import 'package:toomu/app/routes/app_pages.dart';
 import 'package:toomu/app/services/download_service.dart';
 import 'package:toomu/app/services/remote_config_service.dart';
 import 'package:toomu/app/services/settings_service.dart';
@@ -101,15 +102,21 @@ class _Playback extends VideoPlaybackController {
   var realMinimize = false;
 
   @override
-  void minimize() => realMinimize ? super.minimize() : left.add('minimize');
+  void minimize({bool animate = true}) => realMinimize ? super.minimize(animate: animate) : left.add('minimize');
 
   /// Where the player was when it was handed to the corner box.
   Rect? handedAt;
 
+  /// The real hand-over (the player screen closes) after noting it.
+  var realHandOver = false;
+
   @override
-  void handOver() {
+  void handOver({Route<dynamic>? route}) {
     left.add('handOver');
     handedAt = handedAtForTest?.call();
+    if (!realHandOver) return;
+    exiting.value = false; // set only to draw no video surface in a test; a closing player hands nothing over
+    super.handOver(route: route);
   }
 
   @override
@@ -132,7 +139,7 @@ void main() {
   tearDownAll(() => deleteTempStorageDir(dir));
 
   Future<List<Object?>> open(WidgetTester tester, Size screen,
-      {DateTime? uploaded, bool fromCorner = false, PanelGesture? gesture}) async {
+      {DateTime? uploaded, bool fromCorner = false, PanelGesture? gesture, bool inApp = false}) async {
     _source = _Source()..uploaded = uploaded;
     _uiModes.clear();
     await tester.runAsync(() async {
@@ -167,7 +174,21 @@ void main() {
       ..devicePixelRatio = 1
       ..physicalSize = screen;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const GetMaterialApp(home: VideoPlayerView()));
+    if (!inApp) {
+      await tester.pumpWidget(const GetMaterialApp(home: VideoPlayerView()));
+      await tester.pump();
+      return asked;
+    }
+    // The app with its real player route (non-opaque, no transition) over a home screen.
+    await tester.pumpWidget(GetMaterialApp(
+      home: const Scaffold(body: Text('Home screen')),
+      getPages: [
+        AppPages.routes.firstWhere((p) => p.name == Routes.videoPlayer),
+        GetPage(name: Routes.channel, page: () => const Scaffold(body: Text('Channel page'))),
+      ],
+    ));
+    unawaited(Get.toNamed<void>(Routes.videoPlayer, arguments: VideoPlaylist(VideoSessionService.to.items.toList(), 0)));
+    await tester.pump();
     await tester.pump();
     return asked;
   }
@@ -516,6 +537,114 @@ void main() {
     await tester.pumpAndSettle();
     final c = Get.find<VideoPlaybackController>() as _Playback;
     expect(c.left, ['handOver']);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('Go to channel from the watch page: the channel page stays open, the player goes to the corner',
+      (tester) async {
+    await open(tester, const Size(390, 844), inApp: true);
+    final c = Get.find<VideoPlaybackController>() as _Playback
+      ..realMinimize = true
+      ..realHandOver = true;
+    expect(find.byType(VideoPlayerView), findsOneWidget);
+    unawaited(Get.find<YoutubeController>().openChannel(_video('aaaaaaaaaaa', 'Building a tiny house'), fromPlayer: true));
+    await tester.pumpAndSettle();
+    expect(c.left, ['handOver']);
+    expect(find.text('Channel page'), findsOneWidget, reason: 'the hand-over closed the channel page instead of the player');
+    expect(find.byType(VideoPlayerView, skipOffstage: false), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('a dialog that opens while the player shrinks stays open; the player goes to the corner', (tester) async {
+    await open(tester, const Size(390, 844), inApp: true);
+    final c = Get.find<VideoPlaybackController>() as _Playback
+      ..realMinimize = true
+      ..realHandOver = true;
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    unawaited(Get.dialog<void>(const AlertDialog(content: Text('The room ended'))));
+    await tester.pumpAndSettle();
+    expect(c.left, ['handOver']);
+    expect(find.text('The room ended'), findsOneWidget, reason: 'the hand-over closed the dialog instead of the player');
+    expect(find.byType(VideoPlayerView, skipOffstage: false), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('catching the shrinking player mid-way does not throw it back to full width', (tester) async {
+    await open(tester, const Size(390, 844));
+    (Get.find<VideoPlaybackController>() as _Playback).realMinimize = true;
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final mid = playerRect(tester);
+    expect(mid.width, lessThan(330));
+    final drag = await tester.startGesture(mid.center);
+    for (var i = 0; i < 4; i++) {
+      await drag.moveBy(const Offset(0, 10));
+      await tester.pump();
+    }
+    expect(playerRect(tester).width, lessThanOrEqualTo(mid.width), reason: 'pulled on down from where it was');
+    await drag.up();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('turning the phone mid-swipe: the full-screen controls are not left hidden', (tester) async {
+    await open(tester, const Size(390, 844));
+    final c = Get.find<VideoPlaybackController>();
+    final drag = await tester.startGesture(const Offset(60, 150));
+    for (var i = 0; i < 4; i++) {
+      await drag.moveBy(const Offset(0, 30));
+      await tester.pump();
+    }
+    expect(c.panelMoving.value, isTrue);
+    tester.view.physicalSize = const Size(844, 390);
+    await tester.pump();
+    await tester.pump();
+    expect(c.panelMoving.value, isFalse, reason: 'full screen: nothing is moving, the controls can show');
+    await drag.up();
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('with the corner box moved to the top, a small pull does not throw the player into the corner',
+      (tester) async {
+    await open(tester, const Size(390, 844));
+    VideoSessionService.to.cornerTop = 0; // as high as it goes
+    tester.view.physicalSize = const Size(390, 845); // measured again
+    await tester.pump();
+    final drag = await tester.startGesture(const Offset(60, 150));
+    await drag.moveBy(const Offset(0, 20));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, 20));
+    await tester.pump();
+    expect(playerRect(tester).width, greaterThan(300), reason: 'a 40 px pull is a small part of the way');
+    await drag.up();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('light theme: the status bar icons turn dark once the app shows behind the shrinking player',
+      (tester) async {
+    await open(tester, const Size(390, 844));
+    Get.changeThemeMode(ThemeMode.light);
+    await tester.pumpAndSettle();
+    SystemUiOverlayStyle style() => tester
+        .widgetList<AnnotatedRegion<SystemUiOverlayStyle>>(find.descendant(
+            of: find.byType(VideoPlayerView), matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>)))
+        .last
+        .value;
+    expect(style().statusBarIconBrightness, Brightness.light, reason: 'over the black watch page');
+    final drag = await tester.startGesture(const Offset(60, 150));
+    for (var i = 0; i < 16; i++) {
+      await drag.moveBy(const Offset(0, 30));
+      await tester.pump();
+    }
+    expect(style().statusBarIconBrightness, Brightness.dark, reason: 'over the light app, white icons would vanish');
+    await drag.moveBy(const Offset(0, -480));
+    await tester.pump();
+    await drag.up();
+    await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 5));
   });
 

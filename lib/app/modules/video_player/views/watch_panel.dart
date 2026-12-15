@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../core/utils/device_profile.dart';
@@ -33,9 +34,13 @@ abstract final class PanelMotion {
     return t > 0.4 && velocity > -300;
   }
 
+  /// The status bar's icons: white over the watch page's black; once the app shows through (the scrim under
+  /// ~30 %), the app's own (dark on a light theme).
+  static SystemUiOverlayStyle statusBar(double t, Brightness app) =>
+      scrim(t) >= 0.3 || app == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
+
   /// The rest of the way takes up to ~250 ms.
-  static Duration settleTime(double distance) =>
-      Duration(milliseconds: (260 * distance.abs()).clamp(120, 260).round());
+  static Duration settleTime(double distance) => Duration(milliseconds: (260 * distance.abs()).clamp(120, 260).round());
 }
 
 /// The upright watch page: the player on top, its details under it. Dragged down (or on back / the chevron)
@@ -75,6 +80,10 @@ class _WatchPanelState extends State<WatchPanel> with SingleTickerProviderStateM
   PanelGesture? _gesture;
   double _travel = 1;
   bool _dragging = false;
+
+  /// Where the panel was when the finger took it (caught mid-way, it goes on from there).
+  double _dragFrom = 0;
+
   /// Bumped by each new animation: a replaced one must not finish its work.
   int _run = 0;
 
@@ -101,18 +110,23 @@ class _WatchPanelState extends State<WatchPanel> with SingleTickerProviderStateM
   }
 
   Rect _full = Rect.zero, _corner = Rect.zero;
+  /// The player's own route: the one the hand-over closes.
+  ModalRoute<dynamic>? _route;
   bool _placed = false;
 
   void _measure() {
     final media = MediaQuery.of(context);
     _full = Rect.fromLTWH(0, widget.top, media.size.width, widget.height);
     _corner = FloatingVideo.restRect(media.size, media.padding, left: _session.cornerLeft, top: _session.cornerTop);
-    _travel = math.max(1.0, _corner.top - _full.top);
+    // The finger's way from full to the corner: down to the box, but never only a few pixels when the box was
+    // moved up to the top (a small pull would throw the player into the corner).
+    _travel = math.max(1.0, math.max(_corner.top - _full.top, (media.size.height - _full.top) * 0.4));
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _route = ModalRoute.of(context);
     _measure();
     if (!_placed) {
       _placed = true;
@@ -130,6 +144,14 @@ class _WatchPanelState extends State<WatchPanel> with SingleTickerProviderStateM
   void dispose() {
     _gesture?.removeListener(_follow);
     if (identical(_player.panel, this)) _player.panel = null;
+    // Gone mid-way (turned to full screen, picture-in-picture): the controls must not stay hidden. After the
+    // frame: the controls' Obx can't be marked dirty while the tree is being torn down.
+    if (_t.value > 0) {
+      final player = _player;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (player.panel == null) player.panelMoving.value = false;
+      });
+    }
     _t.dispose();
     super.dispose();
   }
@@ -162,10 +184,11 @@ class _WatchPanelState extends State<WatchPanel> with SingleTickerProviderStateM
     _t.stop();
     if (!_dragging) {
       _dragging = true;
+      _dragFrom = _t.value;
       _player.controlsVisible.value = false;
       _syncRoute();
     }
-    _t.value = (dy / _travel).clamp(0.0, 1.0);
+    _t.value = (_dragFrom + dy / _travel).clamp(0.0, 1.0);
   }
 
   @override
@@ -194,10 +217,10 @@ class _WatchPanelState extends State<WatchPanel> with SingleTickerProviderStateM
       // After the frame that draws it exactly on the corner box (this tick's): the box then takes over
       // at the same spot, with nothing between.
       if (DeviceProfile.reduceMotion) {
-        _player.handOver();
+        _player.handOver(route: _route);
       } else {
         SchedulerBinding.instance.addPostFrameCallback((_) {
-          if (mounted && run == _run) _player.handOver();
+          if (mounted && run == _run) _player.handOver(route: _route);
         });
         SchedulerBinding.instance.ensureVisualUpdate();
       }
@@ -209,44 +232,51 @@ class _WatchPanelState extends State<WatchPanel> with SingleTickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final full = _full, corner = _corner;
+    final app = Theme.of(context).brightness;
     return AnimatedBuilder(
       animation: _t,
       builder: (context, _) {
         final t = _t.value;
         final video = PanelMotion.videoRect(full, corner, t);
-        return Stack(
-          children: <Widget>[
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ColoredBox(key: WatchPanel.scrimKey, color: Colors.black.withValues(alpha: PanelMotion.scrim(t))),
-              ),
-            ),
-            // Laid out once at its full size; only moved along under the player and faded.
-            Positioned(
-              left: 0,
-              right: 0,
-              top: full.bottom,
-              bottom: 0,
-              child: IgnorePointer(
-                ignoring: t > 0,
-                child: Transform.translate(
-                  offset: Offset(0, video.bottom - full.bottom),
-                  child: Opacity(opacity: PanelMotion.details(t), child: widget.details),
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: PanelMotion.statusBar(t, app),
+          child: Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    key: WatchPanel.scrimKey,
+                    color: Colors.black.withValues(alpha: PanelMotion.scrim(t)),
+                  ),
                 ),
               ),
-            ),
-            Positioned.fromRect(
-              rect: video,
-              // The corner box's look (FloatingVideo), reached at the end: rounded, raised.
-              child: PhysicalModel(
-                color: Colors.black,
-                elevation: 10 * t,
-                borderRadius: BorderRadius.circular(12 * t),
-                clipBehavior: t > 0 ? Clip.antiAlias : Clip.none,
-                child: widget.player,
+              // Laid out once at its full size; only moved along under the player and faded.
+              Positioned(
+                left: 0,
+                right: 0,
+                top: full.bottom,
+                bottom: 0,
+                child: IgnorePointer(
+                  ignoring: t > 0,
+                  child: Transform.translate(
+                    offset: Offset(0, video.bottom - full.bottom),
+                    child: Opacity(opacity: PanelMotion.details(t), child: widget.details),
+                  ),
+                ),
               ),
-            ),
-          ],
+              Positioned.fromRect(
+                rect: video,
+                // The corner box's look (FloatingVideo), reached at the end: rounded, raised.
+                child: PhysicalModel(
+                  color: Colors.black,
+                  elevation: 10 * t,
+                  borderRadius: BorderRadius.circular(12 * t),
+                  clipBehavior: t > 0 ? Clip.antiAlias : Clip.none,
+                  child: widget.player,
+                ),
+              ),
+            ],
+          ),
         );
       },
     );

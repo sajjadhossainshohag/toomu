@@ -1,6 +1,6 @@
 import 'dart:math';
 
-import 'package:flutter/gestures.dart' show kTouchSlop;
+import 'package:flutter/gestures.dart' show DragStartBehavior, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -212,6 +212,10 @@ class _FloatingVideoState extends State<FloatingVideo> with SingleTickerProvider
           GestureDetector(
             key: const ValueKey('corner-touch'),
             behavior: HitTestBehavior.opaque,
+            // The first move carries the way from the touch-down: the direction is known at once and the box
+            // stays under the finger (from where the pan won, a box move or growing the player waited for
+            // another touch slop on top of the pan's own).
+            dragStartBehavior: DragStartBehavior.down,
             onTap: _session.reopen,
             onPanStart: _panStart,
             onPanUpdate: _panUpdate,

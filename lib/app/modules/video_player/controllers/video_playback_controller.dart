@@ -884,15 +884,17 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   /// shrinking box.
   final panelMoving = false.obs;
 
-  /// Shrinks the player into the corner box (animated on the watch page; at once with reduce motion).
-  void minimize() {
+  /// Shrinks the player into the corner box (animated on the watch page; at once with reduce motion, or
+  /// without [animate] when another screen opens over it right away: it would hide the animation, and the
+  /// player's own route must be gone before that screen is pushed).
+  void minimize({bool animate = true}) {
     // Still looking the stream up: there is nothing to keep playing in the corner yet. Private files never go there.
     if (current.uri.isEmpty || _session.private) {
       exit();
       return;
     }
     final p = panel;
-    if (p == null || !watching || DeviceProfile.reduceMotion) {
+    if (!animate || p == null || !watching || DeviceProfile.reduceMotion) {
       handOver();
       return;
     }
@@ -901,8 +903,10 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   }
 
   /// The player is where the corner box will be: the box takes the picture and this screen closes.
-  void handOver() {
-    if (_minimizing) return;
+  /// [route]: the player's own route, closed even when something was opened over it meanwhile (Get.back would
+  /// close that instead).
+  void handOver({Route<dynamic>? route}) {
+    if (_minimizing || exiting.value) return;
     if (current.uri.isEmpty || _session.private) {
       exit();
       return;
@@ -910,7 +914,11 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     _minimizing = true;
     exiting.value = true; // the corner box draws the picture from this frame on
     _session.handOver();
-    Get.back();
+    if (route != null && !route.isCurrent) {
+      if (route.isActive) Get.removeRoute(route);
+    } else {
+      Get.back();
+    }
   }
 
   double viewTop = 0;

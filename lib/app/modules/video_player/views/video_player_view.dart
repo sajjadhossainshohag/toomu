@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
-import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -79,20 +78,18 @@ class VideoPlayerView extends GetView<VideoPlaybackController> {
             // removeTop too: the top bar must not move down by the status bar a second time.
             final player = MediaQuery.removePadding(context: context, removeTop: true, removeBottom: true, child: content);
             final details = WatchDetails(key: ValueKey(youtubeId), videoId: youtubeId);
-            return AnnotatedRegion<SystemUiOverlayStyle>(
-              value: SystemUiOverlayStyle.light,
-              // The height changes once the video's shape is known: it slides there, like YouTube's.
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(end: box.height),
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOutCubic,
-                // Swiped down, back or the chevron: the player shrinks into the corner over the app.
-                builder: (_, height, _) => WatchPanel(
-                  height: height,
-                  top: MediaQuery.paddingOf(context).top,
-                  player: player,
-                  details: details,
-                ),
+            // The status bar's icons are the panel's (white over the watch page, the app's once it shows).
+            // The height changes once the video's shape is known: it slides there, like YouTube's.
+            return TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: box.height),
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOutCubic,
+              // Swiped down, back or the chevron: the player shrinks into the corner over the app.
+              builder: (_, height, _) => WatchPanel(
+                height: height,
+                top: MediaQuery.paddingOf(context).top,
+                player: player,
+                details: details,
               ),
             );
           }),

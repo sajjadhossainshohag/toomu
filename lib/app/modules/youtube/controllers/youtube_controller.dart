@@ -1112,10 +1112,12 @@ class YoutubeController extends GetxController {
     }
   }
 
-  // From the watch page the video shrinks into the corner first, like YouTube. Upright (the only way the watch
-  // page shows) minimize pops the player at once, so the channel opens over the screen before it.
+  // From the watch page the video goes into the corner first, like YouTube: at once (not animated), so the
+  // player's screen is closed before the channel opens over the screen before it.
   Future<void> openChannel(Video video, {bool fromPlayer = false}) async {
-    if (fromPlayer && Get.isRegistered<VideoPlaybackController>()) Get.find<VideoPlaybackController>().minimize();
+    if (fromPlayer && Get.isRegistered<VideoPlaybackController>()) {
+      Get.find<VideoPlaybackController>().minimize(animate: false);
+    }
     final ChannelArgs args = (id: video.channelId.value, title: video.author);
     await Get.toNamed<void>(Routes.channel, arguments: args);
   }

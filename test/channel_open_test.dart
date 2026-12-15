@@ -18,7 +18,7 @@ class _Playback extends VideoPlaybackController {
   var minimized = 0;
 
   @override
-  void minimize() {
+  void minimize({bool animate = true}) {
     minimized++;
     Get.back<void>();
   }
