@@ -342,6 +342,8 @@ class MainActivity : AudioServiceFragmentActivity() {
         val content = findViewById<View>(android.R.id.content) ?: return
         content.postDelayed({
             if (run != checkRun) return@postDelayed
+            // PiP / split screen: the view is meant to differ from the phone's window; no checks, no retries.
+            if (!StaleLayout.shouldCheck(isInPictureInPictureMode, isInMultiWindowMode)) return@postDelayed
             val flutter = flutterViewIn(content) ?: return@postDelayed
             val (ww, wh) = windowBounds()
             val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -414,6 +416,7 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) checkRun++ // drops after-turning checks already waiting
         applyDisplayRate() // PiP hands the rate back to the system; full screen asks for the fastest again
         videoChannel?.invokeMethod("pipChanged", isInPictureInPictureMode)
     }

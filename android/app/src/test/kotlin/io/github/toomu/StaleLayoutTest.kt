@@ -59,4 +59,21 @@ class StaleLayoutTest {
         assertFalse(StaleLayout.isStale(1080, 2400, 0, 0))
         assertFalse(StaleLayout.needsLayout(0, 0, 0, 0, landscape = true))
     }
+
+    @Test
+    fun `picture-in-picture does not trigger the after-turning re-layout`() {
+        // HONOR (Android 17) going to PiP mid-movie: a 664x351 view, the window still reported as the
+        // phone's 1200x2664 and portrait. Laid out again five times for nothing.
+        assertTrue(StaleLayout.needsLayout(664, 351, windowWidth = 1200, windowHeight = 2664, landscape = false))
+        assertFalse(
+            StaleLayout.needsLayout(664, 351, windowWidth = 1200, windowHeight = 2664, landscape = false, inPip = true),
+        )
+        // Split screen / freeform: the view is legitimately its own shape.
+        assertFalse(
+            StaleLayout.needsLayout(1200, 1300, windowWidth = 1200, windowHeight = 2664, landscape = false, multiWindow = true),
+        )
+        assertFalse(StaleLayout.shouldCheck(inPip = true, multiWindow = false))
+        assertFalse(StaleLayout.shouldCheck(inPip = false, multiWindow = true))
+        assertTrue(StaleLayout.shouldCheck(inPip = false, multiWindow = false))
+    }
 }

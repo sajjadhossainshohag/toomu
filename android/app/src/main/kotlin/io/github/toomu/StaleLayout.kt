@@ -27,11 +27,27 @@ object StaleLayout {
      * the phone's orientation. Only the shape counts: a view a little smaller than the window (system
      * bars, the camera cutout, the keyboard) is normal.
      */
-    fun needsLayout(viewWidth: Int, viewHeight: Int, windowWidth: Int, windowHeight: Int, landscape: Boolean): Boolean {
+    fun needsLayout(
+        viewWidth: Int,
+        viewHeight: Int,
+        windowWidth: Int,
+        windowHeight: Int,
+        landscape: Boolean,
+        inPip: Boolean = false,
+        multiWindow: Boolean = false,
+    ): Boolean {
+        if (!shouldCheck(inPip, multiWindow)) return false
         val windowKnown = windowWidth > 0 && windowHeight > 0 && abs(windowWidth - windowHeight) > 2
         return wrongShape(viewWidth, viewHeight, landscape) ||
             (windowKnown && wrongShape(viewWidth, viewHeight, windowWidth > windowHeight))
     }
+
+    /**
+     * Only a full-screen window is checked: in picture-in-picture, split screen or a freeform window the view
+     * is legitimately its own size and shape (HONOR, Android 17: a 664x351 PiP view while the window was still
+     * reported as the phone's 1200x2664 upright, laid out again five times for nothing).
+     */
+    fun shouldCheck(inPip: Boolean, multiWindow: Boolean): Boolean = !inPip && !multiWindow
 
     /**
      * Flutter's render surface (FlutterSurfaceView / FlutterTextureView) must fill FlutterView. After
