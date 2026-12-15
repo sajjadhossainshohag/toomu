@@ -117,6 +117,11 @@ class DownloadService extends GetxService {
   @visibleForTesting
   static Duration retryBackoff = const Duration(seconds: 2);
 
+  /// A saved list that couldn't be read at start-up is read again this much later (and before every download).
+  @visibleForTesting
+  static Duration loadRetry = const Duration(seconds: 5);
+  Timer? _loadRetryTimer;
+
   @visibleForTesting
   static int retriesAfterLoss({required int previous, required bool progressed}) => progressed ? 1 : previous + 1;
   final Map<String, int> _networkRetries = {};
@@ -153,7 +158,9 @@ class DownloadService extends GetxService {
   DownloadService init({Future<void>? after}) {
     _loaded = false;
     _listLoaded = false;
-    ready = _load(after);
+    ready = _load(after).then((_) {
+      if (!_listLoaded && !isClosed) _loadRetryTimer = Timer(loadRetry, () => unawaited(_loadAgain()));
+    });
     ever(SettingsService.to.maxConcurrentDownloads, (_) => _pump());
     // After a reinstall Android shows the old files only once the media permission is granted again.
     ever(PermissionService.to.mediaGrants, (_) {
@@ -226,6 +233,19 @@ class DownloadService extends GetxService {
           .catchError((Object _) => 0),
     );
     unawaited(restoreLibrary());
+  }
+
+  Future<void>? _reloading;
+
+  /// Reads the saved list again after a start-up that couldn't (once at a time; saving waits for it as at start).
+  Future<void> _loadAgain() {
+    if (_listLoaded) return Future.value();
+    return _reloading ??= () async {
+      _loaded = false;
+      ready = _load(null);
+      await ready;
+    }()
+        .whenComplete(() => _reloading = null);
   }
 
   Future<void> _useFolders() async {
@@ -359,6 +379,8 @@ class DownloadService extends GetxService {
 
   Future<void> _storageReady() async {
     await ready;
+    // The saved list couldn't be read at start-up: again now, before anything is added to it.
+    if (!_listLoaded) await _loadAgain();
     // The folders couldn't be made at start-up: again now (throws if they still can't).
     if (!_hasRoot) await _useFolders();
     final granted = await PermissionService.to.requestStorageWrite();
@@ -2347,6 +2369,7 @@ class DownloadService extends GetxService {
 
   @override
   void onClose() {
+    _loadRetryTimer?.cancel();
     for (final t in _running.values) {
       t.cancel('pause');
     }

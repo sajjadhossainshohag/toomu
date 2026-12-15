@@ -6,10 +6,12 @@ import 'package:get/get.dart';
 import 'package:toomu/app/core/utils/startup_timing.dart';
 import 'package:toomu/app/core/values/app_constants.dart';
 import 'package:toomu/app/data/models/download_task.dart';
+import 'package:toomu/app/services/app_services.dart';
 import 'package:toomu/app/services/download_service.dart';
 import 'package:toomu/app/services/storage_service.dart';
 
 import 'support/download_harness.dart';
+import 'support/temp_storage.dart';
 
 /// The downloads list loads after the first frame: whatever comes in before that waits for it.
 void main() {
@@ -58,6 +60,52 @@ void main() {
     expect(s.tasks.map((t) => t.id), unorderedEquals(['old', added.id]));
     final stored = (h.downloads.read<List>(AppConstants.kDownloadTasks) ?? const []).cast<Map>();
     expect(stored.map((t) => t['id']), unorderedEquals(['old', added.id]), reason: 'the saved list was not written over');
+  });
+
+  test('the saved downloads list shows after the app starts', () async {
+    // As the app opens it: the list's own box, registered by AppServices once the first frame is up.
+    final box = await tempBox('downloads_app_${DateTime.now().microsecondsSinceEpoch}', h.dir);
+    await StorageService(box).write(AppConstants.kDownloadTasks, [saved('a').toJson(), saved('b').toJson()]);
+    Get.delete<StorageService>(tag: StorageService.downloadsBox, force: true);
+    final frame = Completer<void>();
+    final s = startBeforeFirstFrame(
+      frame,
+      openStore: () => AppServices.openDownloads(StorageService.to, box: () async => box),
+    );
+    frame.complete();
+    await s.ready;
+    expect(s.tasks.map((t) => t.id), ['a', 'b'], reason: 'the saved list shows');
+    expect(StorageService.downloads.read<List>(AppConstants.kDownloadTasks)?.length, 2);
+    await flushBox(box);
+  });
+
+  test('a downloads list that failed to load is loaded again before the next download', () async {
+    await h.downloads.write(AppConstants.kDownloadTasks, [saved('a').toJson(), saved('b').toJson()]);
+    var opens = 0;
+    final s = startBeforeFirstFrame(Completer<void>()..complete(), openStore: () async {
+      if (opens++ == 0) throw StateError('box not ready');
+      return h.downloads;
+    });
+    await s.ready;
+    expect(s.tasks, isEmpty, reason: 'the first try failed');
+    final added = await s.saveBytes(bytes: [1, 2, 3], fileName: 'note.txt');
+    expect(s.tasks.map((t) => t.id), unorderedEquals(['a', 'b', added.id]));
+    final stored = (h.downloads.read<List>(AppConstants.kDownloadTasks) ?? const []).cast<Map>();
+    expect(stored.map((t) => t['id']), unorderedEquals(['a', 'b', added.id]), reason: 'nothing saved was lost');
+  });
+
+  test('a downloads list that failed to load shows a moment later without a download', () async {
+    await h.downloads.write(AppConstants.kDownloadTasks, [saved('a').toJson()]);
+    DownloadService.loadRetry = const Duration(milliseconds: 20);
+    addTearDown(() => DownloadService.loadRetry = const Duration(seconds: 5));
+    var opens = 0;
+    final s = startBeforeFirstFrame(Completer<void>()..complete(), openStore: () async {
+      if (opens++ == 0) throw StateError('box not ready');
+      return h.downloads;
+    });
+    await s.ready;
+    await DownloadHarness.until(() => s.tasks.isNotEmpty, what: 'the list loaded again');
+    expect(s.tasks.map((t) => t.id), ['a']);
   });
 
   test('the downloads box is opened only after the first frame', () async {
