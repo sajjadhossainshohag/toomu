@@ -236,6 +236,10 @@ class TvLinkServer {
       // A TV seeking hangs up mid-file all the time: no error.
       if (e is! SocketException && e is! HttpException) debugPrint('[TV] $path: $e');
       try {
+        // Before anything was sent (the stream proxy didn't answer): an error, not an empty "200 OK" video.
+        req.response.statusCode = HttpStatus.badGateway;
+      } catch (_) {}
+      try {
         await req.response.close();
       } catch (_) {}
     }

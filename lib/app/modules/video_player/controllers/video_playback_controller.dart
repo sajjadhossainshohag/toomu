@@ -639,6 +639,13 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     }
   }
 
+  /// The video ended on a TV (TV Link; the phone's own player is paused): the next one, as when it ends here.
+  Future<void> endedOnTv() async {
+    if (items.isEmpty) return;
+    if (!_session.private) _resume.save(current.resumeKey, duration.value, duration.value); // finished
+    if (hasNext || (current.youtubeId != null && _settings.videoAutoplayNext.value && canSkipNext)) await next();
+  }
+
   Future<void> next() async {
     if (!hasNext) {
       // A YouTube video on its own: the first Up next video, like YouTube.

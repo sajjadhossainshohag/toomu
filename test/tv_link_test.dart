@@ -179,6 +179,56 @@ void main() {
       expect(seen.single.value(HttpHeaders.userAgentHeader), 'com.google.ios.youtube');
     });
 
+    test('a TV that seeks or turns off stops the phone fetching the rest of the YouTube video', () async {
+      // The stream proxy stands in: a 512 MB video, sent as fast as it is read.
+      const total = 512 << 20;
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => upstream.close(force: true));
+      final finished = Completer<String>();
+      upstream.listen((req) async {
+        final res = req.response
+          ..statusCode = HttpStatus.partialContent
+          ..contentLength = total;
+        res.headers.set(HttpHeaders.contentRangeHeader, 'bytes 0-${total - 1}/$total');
+        final piece = List.filled(256 << 10, 7);
+        var sent = 0;
+        Stream<List<int>> video() async* {
+          for (; sent < total; sent += piece.length) {
+            yield piece;
+          }
+        }
+
+        try {
+          await res.addStream(video());
+          await res.close();
+        } catch (_) {}
+        if (!finished.isCompleted) finished.complete(sent >= total ? 'sent the whole video' : 'stopped');
+      });
+
+      final s = await server();
+      s.load(TvMedia.relay(Uri.parse('http://127.0.0.1:${upstream.port}/yt/abc-18-$total'), title: 'A movie'));
+      final tv = await Socket.connect('127.0.0.1', s.port!);
+      tv.write('GET ${s.mediaUrlPath} HTTP/1.1\r\nHost: 127.0.0.1:${s.port}\r\nRange: bytes=0-\r\n\r\n');
+      var got = 0;
+      final reading = tv.listen((d) => got += d.length);
+      await until(() => got > 1 << 20);
+      await reading.cancel();
+      tv.destroy(); // the TV seeks: its browser hangs up and asks again from elsewhere
+
+      expect(await finished.future.timeout(const Duration(seconds: 20)), 'stopped');
+    });
+
+    test("a YouTube video the phone can't fetch is an error for the TV, not an empty video", () async {
+      final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = closed.port;
+      await closed.close(); // nothing answers there: the stream proxy is gone
+      final s = await server();
+      s.load(TvMedia.relay(Uri.parse('http://127.0.0.1:$port/yt/abc-18-5000'), title: 'A song'));
+      final (res, bytes) = await get(s.port!, s.mediaUrlPath!, range: 'bytes=0-');
+      expect(res.statusCode, HttpStatus.badGateway);
+      expect(bytes, isEmpty);
+    });
+
     test("the video's subtitles reach the TV as WebVTT tracks", () async {
       final s = await server();
       final vtt = Subtitles.toWebVtt('1\n00:00:01,000 --> 00:00:02,500\nHello\n');

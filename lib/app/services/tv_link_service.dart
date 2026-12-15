@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
+// The player's own (counted) screen lock: WakelockPlus alone would be switched off by the paused player.
+// ignore: implementation_imports
+import 'package:media_kit_video/src/utils/wakelock.dart';
 
 import '../core/utils/host_os.dart';
 import '../core/utils/lan_http.dart';
@@ -15,6 +18,7 @@ import '../modules/video_player/controllers/video_playback_controller.dart';
 import '../modules/youtube/controllers/youtube_controller.dart';
 import 'stream_proxy.dart';
 import 'video_session_service.dart';
+import 'watch_together_service.dart';
 import 'ytdlp_service.dart';
 
 enum TvLinkPhase { off, starting, waiting, connected, failed }
@@ -66,6 +70,16 @@ class TvLinkService extends GetxService {
   @visibleForTesting
   Future<void> Function()? pausePhone;
 
+  /// Tests: what keeping the screen on does.
+  @visibleForTesting
+  void Function(bool on)? keepAwake;
+
+  /// Tests: what the video ending on the TV does (there is no player in tests).
+  @visibleForTesting
+  Future<void> Function()? videoEnded;
+
+  final _wakelock = Wakelock();
+
   Worker? _videoChanged;
   Worker? _phonePlaying;
   String? _loadedKey;
@@ -104,6 +118,10 @@ class TvLinkService extends GetxService {
     note.value = null;
     detail.value = null;
     phase.value = TvLinkPhase.starting;
+    if (Get.isRegistered<WatchTogetherService>() && WatchTogetherService.to.role.value != TogetherRole.none) {
+      // The room's video follows its host; a TV can't, and this phone paused for the TV would hold everyone.
+      return _fail('Leave Watch together first: a TV plays this phone\'s video, not the room\'s.');
+    }
     final server = TvLinkServer();
     try {
       await server.start(port: debugPort);
@@ -118,7 +136,10 @@ class TvLinkService extends GetxService {
     addresses.assignAll(own);
     server.phonePosition = () => _session.hasPlayer ? _session.player.state.position : Duration.zero;
     server.screens.addListener(_screensChanged);
-    server.status.addListener(() => tick.value++);
+    server.status.addListener(() {
+      tick.value++;
+      _statusChanged();
+    });
     remote = TvRemote(server);
     try {
       await _load();
@@ -329,6 +350,32 @@ class TvLinkService extends GetxService {
     } else if (n == 0 && phase.value == TvLinkPhase.connected) {
       phase.value = TvLinkPhase.waiting;
     }
+    _awake(phase.value == TvLinkPhase.connected);
+  }
+
+  /// While a TV plays from this phone its screen stays on: the phone's own player is paused (it lets the
+  /// screen go off), and a locked phone stops serving the video (Android freezes an app nobody sees).
+  void _awake(bool on) {
+    final keep = keepAwake;
+    if (keep != null) return keep(on);
+    try {
+      on ? _wakelock.enable() : _wakelock.disable();
+    } catch (e) {
+      debugPrint('[TV] screen lock: $e');
+    }
+  }
+
+  String? _endedKey;
+
+  /// The video ended on the TV: the next one, as when it ends on the phone (the TV then gets that one).
+  void _statusChanged() {
+    final s = _server?.status.value;
+    final key = _loadedKey;
+    if (s == null || !s.ended || key == null || _endedKey == key || phase.value != TvLinkPhase.connected) return;
+    _endedKey = key;
+    final next = videoEnded ??
+        (Get.isRegistered<VideoPlaybackController>() ? Get.find<VideoPlaybackController>().endedOnTv : null);
+    if (next != null) unawaited(next().catchError((Object e) => debugPrint('[TV] next video: $e')));
   }
 
   /// Pauses the phone's own player; false when there is none.
@@ -364,7 +411,9 @@ class TvLinkService extends GetxService {
     _phonePlaying = null;
     _quietPhoneUntil = null;
     _loadedKey = null;
+    _endedKey = null;
     _phoneWasPaused = false;
+    _awake(false);
     if (phase.value != TvLinkPhase.failed) phase.value = TvLinkPhase.off;
     await server?.stop();
   }

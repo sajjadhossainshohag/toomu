@@ -11,6 +11,7 @@ import 'package:toomu/app/modules/tv_link/tv_server.dart';
 import 'package:toomu/app/services/storage_service.dart';
 import 'package:toomu/app/services/tv_link_service.dart';
 import 'package:toomu/app/services/video_session_service.dart';
+import 'package:toomu/app/services/watch_together_service.dart';
 import 'package:toomu/app/services/ytdlp_service.dart';
 
 import 'support/temp_storage.dart';
@@ -24,6 +25,8 @@ void main() {
   late _SlowYtDlp ytdlp;
   late TvLinkService tv;
   var phonePauses = 0;
+  var awake = false;
+  var endedOnTv = 0;
 
   setUpAll(() async => dir = await useTempStorageDir());
   tearDownAll(() => deleteTempStorageDir(dir));
@@ -38,6 +41,10 @@ void main() {
     tv = TvLinkService.to;
     phonePauses = 0;
     tv.pausePhone = () async => phonePauses++;
+    awake = false;
+    tv.keepAwake = (on) => awake = on;
+    endedOnTv = 0;
+    tv.videoEnded = () async => endedOnTv++;
   });
 
   tearDown(() async {
@@ -153,6 +160,75 @@ void main() {
     expect(server.mediaUrlPath, link);
     expect(tv.error.value, contains('private folder'));
     expect(phonePauses, 1, reason: 'only the first TV paused the phone');
+  });
+
+  Future<WebSocket> tvJoins() async {
+    final server = tv.debugServer!;
+    final ws = await WebSocket.connect('ws://127.0.0.1:${server.port}${TvLinkServer.socketPath}');
+    addTearDown(ws.close);
+    ws.add(jsonEncode({'t': 'hello', 'k': server.pageToken}));
+    await until(() => tv.phase.value == TvLinkPhase.connected);
+    return ws;
+  }
+
+  test("the phone's screen doesn't lock (and stop serving) while its own player is paused for the TV", () async {
+    show([file('Movie')]);
+    await tv.start();
+    expect(awake, isFalse, reason: 'no TV yet');
+    final ws = await tvJoins();
+    expect(awake, isTrue);
+    await ws.close();
+    await until(() => tv.phase.value == TvLinkPhase.waiting);
+    expect(awake, isFalse, reason: 'the TV left');
+    await tvJoins();
+    expect(awake, isTrue);
+    await tv.stop(resume: false);
+    expect(awake, isFalse, reason: 'TV Link ended');
+  });
+
+  test('a video that ends on the TV goes on to the next one, as on the phone (once)', () async {
+    show([file('One'), file('Two')]);
+    await tv.start();
+    final ws = await tvJoins();
+    Map<String, Object?> report({required bool ended}) => {
+          't': 'status',
+          'pos': 60000,
+          'dur': 60000,
+          'playing': !ended,
+          'ended': ended,
+          'n': 1 << 30,
+        };
+    ws.add(jsonEncode(report(ended: false)));
+    await until(() => tv.debugServer!.status.value != null);
+    expect(endedOnTv, 0);
+    ws.add(jsonEncode(report(ended: true)));
+    await until(() => endedOnTv == 1);
+    ws.add(jsonEncode(report(ended: true))); // the TV says so every second
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(endedOnTv, 1);
+  });
+
+  test("TV Link doesn't start in a Watch together room (the TV can't follow the room)", () async {
+    show([file('Movie')]);
+    WatchTogetherService.to.role.value = TogetherRole.guest;
+    await tv.start();
+    expect(tv.phase.value, TvLinkPhase.failed);
+    expect(tv.error.value, contains('Watch together'));
+    expect(tv.debugServer, isNull);
+  });
+
+  test('starting a Watch together room takes the video back from the TV, so friends and TV never disagree',
+      () async {
+    WatchTogetherService.debugPort = 0;
+    addTearDown(() => WatchTogetherService.debugPort = null);
+    show([file('Movie')]);
+    await tv.start();
+    expect(tv.active, isTrue);
+    final together = WatchTogetherService.to;
+    addTearDown(together.leave);
+    await together.startHosting();
+    expect(together.role.value, TogetherRole.host);
+    expect(tv.active, isFalse);
   });
 
   test("a video the TV can't be given for an unexpected reason says so instead of getting ready forever", () async {
