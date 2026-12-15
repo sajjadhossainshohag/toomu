@@ -10,15 +10,68 @@ enum SpeakerChannel {
 
   static SpeakerChannel parse(Object? name) => values.firstWhere((c) => c.name == name, orElse: () => both);
 
-  /// mpv's audio filter for this channel: the song is first mixed to stereo (`format=channels=stereo`: a mono
-  /// file becomes two equal sides, a 5.1 one is folded down), then one side is played on every speaker of the
-  /// phone. Every option is named, pan's `args` too: the phone's mpv refused a filter's unnamed first option
-  /// ("volume=-3.95dB": "No option name near '-3.95dB'") and played nothing.
-  String get mpvFilter => switch (this) {
-        both => '',
-        left => 'format=channels=stereo,lavfi=[pan=args=stereo|c0=c0|c1=c0]',
-        right => 'format=channels=stereo,lavfi=[pan=args=stereo|c0=c1|c1=c1]',
-      };
+  /// mpv's audio filters for this channel, in the order they are tried (see [SideFilter]). Both first mix the
+  /// song to stereo (`format=channels=stereo`: a mono file becomes two equal sides, a 5.1 one is folded down)
+  /// and then play one side on every speaker of the phone.
+  ///
+  /// First choice: mpv's own `format` filter and libswresample, which every libmpv has. The phone's (media_kit's
+  /// Android build) has FFmpeg's filters off except equalizer and overlay, so pan said "No such filter" and
+  /// Left/Right played both sides. `out-channels` only renames the two channels, the wanted side as front centre
+  /// and the other as LFE; mixing that back to stereo puts the centre on both speakers (at -3 dB) and drops the
+  /// LFE (libswresample's lfe_mix_level is 0). The output stays stereo, so the audio output never reopens.
+  /// Then pan (Windows' libmpv has the full FFmpeg). Every option is named, pan's `args` too: the phone's mpv
+  /// refused a filter's unnamed first option ("volume=-3.95dB": "No option name near '-3.95dB'").
+  List<String> get mpvFilters => switch (this) {
+    both => const [],
+    left => const [
+      'format=channels=stereo,format=out-channels=fc-lfe,format=channels=stereo',
+      'format=channels=stereo,lavfi=[pan=args=stereo|c0=c0|c1=c0]',
+    ],
+    right => const [
+      'format=channels=stereo,format=out-channels=lfe-fc,format=channels=stereo',
+      'format=channels=stereo,lavfi=[pan=args=stereo|c0=c1|c1=c1]',
+    ],
+  };
+}
+
+/// Puts a side's filter on mpv, trying [SpeakerChannel.mpvFilters] in order: mpv says a filter failed only in
+/// its log, once the filter meets the song ([failed]), and drops it, which plays both sides. A filter that
+/// failed is not tried again on this phone; once none is left the phone plays both sides (and says so through
+/// [channel], which the room shows).
+class SideFilter {
+  SideFilter(this._apply);
+
+  final Future<void> Function(String af) _apply;
+
+  /// Filters this phone's mpv couldn't start.
+  final Set<String> _broken = {};
+
+  SpeakerChannel _wanted = SpeakerChannel.both;
+  String _current = '';
+
+  /// The side really played: [SpeakerChannel.both] once none of the wanted side's filters works.
+  SpeakerChannel get channel => _current.isEmpty ? SpeakerChannel.both : _wanted;
+
+  /// The filter mpv has now ('' for both sides).
+  String get current => _current;
+
+  Future<void> set(SpeakerChannel side) {
+    _wanted = side;
+    return _applyNext();
+  }
+
+  /// mpv's log said the side filter failed (one line per failure: "Audio filter initialized failed!" when it
+  /// couldn't be made, mpv keeping the filters it had, or "Disabling filter …" when it failed on the song).
+  Future<void> failed() async {
+    if (_current.isEmpty) return;
+    _broken.add(_current);
+    await _applyNext();
+  }
+
+  Future<void> _applyNext() {
+    _current = _wanted.mpvFilters.firstWhere((f) => !_broken.contains(f), orElse: () => '');
+    return _apply(_current);
+  }
 }
 
 /// The rules that keep the phones of a Jora Speaker room within a few tens of milliseconds of each other.

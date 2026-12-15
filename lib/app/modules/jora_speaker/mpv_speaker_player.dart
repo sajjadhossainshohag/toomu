@@ -14,14 +14,16 @@ import 'speaker_sync.dart';
 /// position is what comes out of the speaker *now*, whose speed can move by 0.1% without changing the pitch,
 /// and that can play one side of a song. mpv does all three the same way on Android and Windows: `audio-pts`
 /// is the sound playing now (mpv subtracts what still waits in the audio output's buffer, which on Android
-/// AudioTrack reports), `speed` with its pitch correction (scaletempo2) catches up unheard, and an `af` pan
-/// filter picks the side. just_audio is ExoPlayer on Android and media_kit on Windows, with neither a side
+/// AudioTrack reports), `speed` with its pitch correction (scaletempo2) catches up unheard, and an `af` filter
+/// picks the side ([SideFilter]). just_audio is ExoPlayer on Android and media_kit on Windows, with neither a side
 /// filter nor a position that includes the output delay, and it is the app's music player with its own queue,
 /// notification and audio focus, which a room must not disturb. A separate player also means the music
 /// player's song and place are kept for after the room.
 class MpvSpeakerPlayer implements SpeakerPlayer {
   Player? _p;
-  SpeakerChannel _channel = SpeakerChannel.both;
+  late final SideFilter _side = SideFilter(
+    (af) async => _mpv?.setProperty('af', af).catchError((Object e) => debugPrint('[Speaker] af: $e')),
+  );
 
   // Kept for the app's life once made: media_kit destroys mpv on the UI thread, which froze the app (see
   // VideoSessionService._ensurePlayer).
@@ -68,16 +70,20 @@ class MpvSpeakerPlayer implements SpeakerPlayer {
     return p;
   }
 
-  /// A side filter this phone's mpv can't start would leave it silent: it plays both sides instead, and says so.
+  /// A side filter this phone's mpv can't start would leave it silent: the next way of playing that side is
+  /// tried, and once none is left it plays both sides instead, and says so.
   Future<void> _dropFilter(String why) async {
-    if (_channel == SpeakerChannel.both) return;
-    debugPrint('[Speaker] channel filter failed ($why): playing both sides so the sound stays on');
-    _channel = SpeakerChannel.both;
-    await _mpv?.setProperty('af', '').catchError((Object e) => debugPrint('[Speaker] af: $e'));
+    if (_side.current.isEmpty) return;
+    await _side.failed();
+    debugPrint(
+      _side.current.isEmpty
+          ? '[Speaker] channel filter failed ($why): playing both sides so the sound stays on'
+          : '[Speaker] channel filter failed ($why): trying ${_side.current}',
+    );
   }
 
   @override
-  SpeakerChannel get channel => _channel;
+  SpeakerChannel get channel => _side.channel;
 
   @override
   Future<void> open(String url) async {
@@ -100,12 +106,9 @@ class MpvSpeakerPlayer implements SpeakerPlayer {
   Future<void> setSpeed(double speed) => _player.setRate(speed);
 
   @override
-  Future<void> setChannel(SpeakerChannel channel) async {
-    _channel = channel;
-    await _mpv?.setProperty('af', channel.mpvFilter).catchError((Object e) {
-      debugPrint('[Speaker] af: $e');
-      _channel = SpeakerChannel.both;
-    });
+  Future<void> setChannel(SpeakerChannel channel) {
+    _player; // made first, so the filter goes on this player's mpv
+    return _side.set(channel);
   }
 
   @override

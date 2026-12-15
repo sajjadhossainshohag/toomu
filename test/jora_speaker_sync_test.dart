@@ -69,17 +69,57 @@ void main() {
   });
 
   group('channels', () {
-    test('left and right play one side of the song on all the phone speakers, every option named', () {
-      expect(SpeakerChannel.both.mpvFilter, '');
-      expect(SpeakerChannel.left.mpvFilter, 'format=channels=stereo,lavfi=[pan=args=stereo|c0=c0|c1=c0]');
-      expect(SpeakerChannel.right.mpvFilter, 'format=channels=stereo,lavfi=[pan=args=stereo|c0=c1|c1=c1]');
-      // pan's first option is named too: the phone's mpv found no name for an unnamed first option.
-      for (final c in SpeakerChannel.values) {
-        expect(c.mpvFilter, isNot(contains('pan=stereo')));
+    test('Left/Right still works when the phone\'s mpv has no pan filter', () async {
+      // media_kit's Android libmpv (libmpv-android-video-build v1.1.7) builds FFmpeg with --disable-filters
+      // and only equalizer and overlay turned back on: no pan, no volume.
+      for (final side in [SpeakerChannel.left, SpeakerChannel.right]) {
+        final mpv = _FakeMpv(ffmpegFilters: const {'equalizer', 'overlay'});
+        final filter = SideFilter(mpv.apply);
+        await filter.set(side);
+        while (mpv.failures > 0) {
+          mpv.failures--;
+          await filter.failed();
+        }
+        expect(filter.channel, side, reason: '${side.name} fell back to both sides');
+        final heard = mpv.speakers();
+        final from = side == SpeakerChannel.left ? 0 : 1;
+        for (final speaker in heard) {
+          expect(speaker[1 - from], 0, reason: '${side.name}: the other side is heard (${mpv.af})');
+          expect(speaker[from], greaterThan(0.5), reason: '${side.name}: its side is too quiet (${mpv.af})');
+        }
       }
-      // The short forms the phone's mpv refused ("volume=-3.95dB") never come back.
+    });
+
+    test('a side whose every filter fails plays both and says so', () async {
+      final mpv = _FakeMpv(ffmpegFilters: const {}, failAll: true);
+      final filter = SideFilter(mpv.apply);
+      await filter.set(SpeakerChannel.left);
+      while (mpv.failures > 0) {
+        mpv.failures--;
+        await filter.failed();
+      }
+      expect(filter.channel, SpeakerChannel.both);
+      expect(mpv.af, '');
+      // The other side fails the same way; asking for the left again tries nothing that already failed.
+      await filter.set(SpeakerChannel.right);
+      while (mpv.failures > 0) {
+        mpv.failures--;
+        await filter.failed();
+      }
+      expect(filter.channel, SpeakerChannel.both);
+      await filter.set(SpeakerChannel.left);
+      expect(mpv.failures, 0);
+      expect(filter.channel, SpeakerChannel.both);
+    });
+
+    test('the side filters name every option (the phone\'s mpv refused unnamed ones)', () {
+      expect(SpeakerChannel.both.mpvFilters, isEmpty);
       for (final c in SpeakerChannel.values) {
-        expect(c.mpvFilter, isNot(matches(RegExp(r'(^|[,\[])\w+=-?\d'))));
+        for (final f in c.mpvFilters) {
+          expect(f, isNot(contains('pan=stereo')));
+          // The short forms the phone's mpv refused ("volume=-3.95dB") never come back.
+          expect(f, isNot(matches(RegExp(r'(^|[,\[])\w+=-?\d'))));
+        }
       }
     });
 
@@ -122,4 +162,93 @@ void main() {
       expect(c.offset, 0);
     });
   });
+}
+
+/// mpv as far as Jora Speaker's side filters go: its own `format` filter (`channels=` converts the way
+/// libswresample mixes, `out-channels=` relabels) and `lavfi=[…]` with only the FFmpeg filters of the build.
+/// A filter it can't make is refused ([failures], as mpv's log says) and the old one kept.
+class _FakeMpv {
+  _FakeMpv({required this.ffmpegFilters, this.failAll = false});
+
+  final Set<String> ffmpegFilters;
+  final bool failAll;
+  String af = '';
+  int failures = 0;
+
+  Future<void> apply(String filter) async {
+    if (filter.isEmpty || (!failAll && _run(filter) != null)) {
+      af = filter;
+    } else {
+      failures++;
+    }
+  }
+
+  /// What each speaker of the phone plays, as (left, right) parts of the song.
+  List<List<double>> speakers() {
+    final out = _convert(_run(af)!, const ['fl', 'fr']);
+    return [for (final c in out) c.$2];
+  }
+
+  /// The song's channels after [chain] (label, (left, right) parts), or null when mpv can't make it.
+  List<(String, List<double>)>? _run(String chain) {
+    var ch = <(String, List<double>)>[
+      ('fl', [1, 0]),
+      ('fr', [0, 1]),
+    ];
+    if (chain.isEmpty) return ch;
+    for (final f in chain.split(RegExp(r',(?![^\[]*\])'))) {
+      if (f.startsWith('lavfi=[')) {
+        final graph = f.substring(7, f.length - 1);
+        final name = graph.split('=').first;
+        if (!ffmpegFilters.contains(name)) return null;
+        if (name != 'pan') return null; // not needed here
+        final m = RegExp(r'c0=c(\d)\|c1=c(\d)').firstMatch(graph)!;
+        ch = [('fl', ch[int.parse(m[1]!)].$2), ('fr', ch[int.parse(m[2]!)].$2)];
+      } else if (f.startsWith('format=')) {
+        for (final opt in f.substring(7).split(':')) {
+          final [key, value] = opt.split('=');
+          final layout = switch (value) {
+            'stereo' => ['fl', 'fr'],
+            'mono' => ['fc'],
+            _ => value.split('-'),
+          };
+          if (key == 'channels') {
+            ch = _convert(ch, layout);
+          } else if (key == 'out-channels') {
+            if (layout.length != ch.length) return null;
+            ch = [for (var i = 0; i < ch.length; i++) (layout[i], ch[i].$2)];
+          } else {
+            return null;
+          }
+        }
+      } else {
+        return null;
+      }
+    }
+    return ch;
+  }
+
+  /// libswresample's mixing (rematrix.c) for front left/right, centre and LFE: a centre missing from the output
+  /// goes into both sides at -3 dB, the sides into a lone centre at -3 dB each, and LFE is dropped
+  /// (lfe_mix_level 0).
+  static List<(String, List<double>)> _convert(List<(String, List<double>)> ch, List<String> to) {
+    List<double> of(String l) => ch.firstWhere((c) => c.$1 == l, orElse: () => (l, const [0.0, 0.0])).$2;
+    List<double> mix(List<(List<double>, double)> parts) => [
+      for (var i = 0; i < 2; i++) parts.fold(0.0, (s, p) => s + p.$1[i] * p.$2),
+    ];
+    final has = {for (final c in ch) c.$1};
+    final out = <(String, List<double>)>[];
+    for (final l in to) {
+      if (has.contains(l)) {
+        out.add((l, of(l)));
+      } else if ((l == 'fl' || l == 'fr') && has.contains('fc')) {
+        out.add((l, mix([(of('fc'), 0.7071)])));
+      } else if (l == 'fc') {
+        out.add((l, mix([(of('fl'), 0.7071), (of('fr'), 0.7071)])));
+      } else {
+        out.add((l, const [0.0, 0.0]));
+      }
+    }
+    return out;
+  }
 }
