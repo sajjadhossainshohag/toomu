@@ -217,7 +217,20 @@ class RoomHost {
   /// Starts on the first free port of [WatchTogether.ports] (or [port], for tests).
   Future<int> start({int? port}) async {
     final server = _server = await LanHttp.bind(WatchTogether.ports, _handle, port: port, tag: 'Together');
+    debugRunning++;
     return server.port;
+  }
+
+  /// Tests: rooms of any kind serving on this device now (each holds one of the two room ports).
+  @visibleForTesting
+  static int debugRunning = 0;
+
+  Future<void> _closeServer() async {
+    final server = _server;
+    if (server == null) return;
+    _server = null;
+    debugRunning--;
+    await server.close(force: true);
   }
 
   /// What the room watches now. For files, [filePath] is the host's file; guests get a random link to it.
@@ -261,8 +274,7 @@ class RoomHost {
     _guests.clear();
     guestNames.value = const [];
     members.value = const [];
-    await _server?.close(force: true);
-    _server = null;
+    await _closeServer();
     await _commands.close();
     await _messages.close();
   }
@@ -279,6 +291,12 @@ class RoomHost {
   Future<void> _handle(HttpRequest req) async {
     final path = req.uri.path;
     try {
+      // Only phones on this network, asking by address, and no web page: a browser's WebSocket carries the
+      // page's origin, and a site pointing its own name at this phone (DNS rebinding) could otherwise sit in
+      // the room, steer the host's player and read the host's file.
+      if (!LanHttp.fromLan(req) || !LanHttp.hostIsAddress(req) || req.headers.value('origin') != null) {
+        return await LanHttp.notFound(req, HttpStatus.forbidden);
+      }
       if (path == WatchTogether.roomPath) {
         req.response.headers.contentType = ContentType.json;
         req.response.write(jsonEncode(
@@ -370,8 +388,7 @@ class RoomHost {
   /// The host phone gone without a word (the app killed, the phone off the Wi-Fi): no `end` is sent.
   @visibleForTesting
   Future<void> vanish() async {
-    await _server?.close(force: true);
-    _server = null;
+    await _closeServer();
     await dropLinks();
   }
 }

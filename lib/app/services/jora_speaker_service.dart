@@ -16,6 +16,7 @@ import '../modules/jora_speaker/speaker_sync.dart';
 import '../modules/watch_together/room.dart';
 import '../widgets/app_snackbar.dart';
 import 'audio_player_service.dart';
+import 'tv_link_service.dart';
 import 'video_session_service.dart';
 import 'watch_together_service.dart';
 
@@ -423,6 +424,17 @@ class JoraSpeakerService extends GetxService {
   // ------------------------------------------------- the app's own playback
 
   Future<void> _quietOthers() async {
+    // Watch together follows the phone's video: pausing it for the room would pause the movie for every
+    // friend (a friend's phone asks its host to), and the room playing on would make this one leave again.
+    if (Get.isRegistered<WatchTogetherService>() && WatchTogetherService.to.role.value != TogetherRole.none) {
+      await WatchTogetherService.to.leave();
+      say('Left Watch together: this phone plays the speaker room now.');
+    }
+    // A TV playing this phone's video (TV Link) has its own sound: it waits, paused, as the phone's player does.
+    if (Get.isRegistered<TvLinkService>()) {
+      final server = TvLinkService.to.remote?.server;
+      if (server != null && server.playing) server.pause();
+    }
     if (Get.isRegistered<AudioPlayerService>()) await AudioPlayerService.to.pause();
     if (Get.isRegistered<VideoSessionService>()) {
       final v = VideoSessionService.to;
@@ -451,6 +463,11 @@ class JoraSpeakerService extends GetxService {
       if (Get.isRegistered<VideoSessionService>()) VideoSessionService.to.playing,
     ]) {
       final w = ever<bool>(rx, started);
+      _cleanups.add(w.dispose);
+    }
+    // A TV taking over this phone's video (TV Link) plays it with its own sound.
+    if (Get.isRegistered<VideoSessionService>()) {
+      final w = ever<TvLinkPhase>(TvLinkService.to.phase, (p) => started(p == TvLinkPhase.connected));
       _cleanups.add(w.dispose);
     }
   }
