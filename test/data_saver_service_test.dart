@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show MediaQuery, TextScaler;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:toomu/app/core/utils/data_saver.dart';
@@ -412,5 +413,28 @@ void main() {
     expect(find.text('Saved'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Holiday clip'), 200);
     expect(find.text('3.0 MB used · 1.0 MB saved'), findsOneWidget);
+  });
+
+  testWidgets("the Data saver page's title and subtitle aren't cut off with a large system font", (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(360, 640);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await start();
+      network.add({'metered': true, 'kind': 'mobile'});
+      await pumpEventQueue();
+    });
+    for (final scale in const [1.3, 2.0]) {
+      await tester.pumpWidget(GetMaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: const DataSaverPage(),
+      ));
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'font ×$scale');
+    }
   });
 }

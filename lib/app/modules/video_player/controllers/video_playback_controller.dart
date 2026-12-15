@@ -922,6 +922,48 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     _scheduleHide();
   }
 
+  /// The top bar's More (a narrow phone or a large font): the buttons that didn't fit beside the others.
+  /// [pip]: picture-in-picture is under More too.
+  Future<void> moreActions({bool pip = false}) async {
+    _hideTimer?.cancel();
+    final bg = backgroundPlay.value;
+    final picked = await showOptionSheet<String>(
+      title: 'More',
+      options: [
+        SheetOption(
+          value: 'background',
+          label: 'Background play',
+          subtitle: bg ? 'On' : 'Off',
+          icon: bg ? Icons.headphones_rounded : Icons.headset_off_rounded,
+        ),
+        if (pip)
+          const SheetOption(value: 'pip', label: 'Picture-in-picture', icon: Icons.picture_in_picture_alt_rounded),
+        if (!isPrivate) ...[
+          const SheetOption(value: 'together', label: 'Watch together', icon: Icons.groups_rounded),
+          const SheetOption(value: 'tv', label: 'Play on TV', icon: Icons.tv_rounded),
+        ],
+        const SheetOption(value: 'audio', label: 'Audio', icon: Icons.audiotrack_rounded),
+        const SheetOption(value: 'subtitles', label: 'Subtitles', icon: Icons.subtitles_rounded),
+      ],
+    );
+    switch (picked) {
+      case 'background':
+        toggleBackgroundPlay();
+      case 'pip':
+        await enterPip();
+      case 'together':
+        await watchTogether();
+      case 'tv':
+        await playOnTv();
+      case 'audio':
+        await pickAudioTrack();
+      case 'subtitles':
+        await pickSubtitle();
+      default:
+        _scheduleHide();
+    }
+  }
+
   Future<void> pickSpeed() async {
     _hideTimer?.cancel();
     final picked = await showOptionSheet<double>(

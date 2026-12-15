@@ -43,8 +43,9 @@ class AppHeader extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              SizedBox(
-                height: 56 * scale,
+              // At least the bar's height: a large system font makes the title and subtitle taller than it.
+              ConstrainedBox(
+                constraints: BoxConstraints(minHeight: 56 * scale),
                 child: Padding(
                   padding: EdgeInsets.only(left: (onBack == null ? 16 : 4) * scale, right: 6 * scale),
                   child: Row(

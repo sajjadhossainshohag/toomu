@@ -25,7 +25,8 @@ abstract class TogetherPlayer {
   /// what can't be shared (nothing open, a browser stream).
   ({WatchMedia media, String? file})? get shareable;
 
-  /// Fires when another video opens.
+  /// Fires when another video opens, and when the same one opens again in another stream (a quality switch,
+  /// the data saver's, a failed stream's replacement).
   Stream<void> get mediaChanges;
 }
 
@@ -64,6 +65,9 @@ class _Intents {
         }
         onJump(pos);
       }),
+      // A stream opening (even the same video in another quality) stops the player for a moment, at 0, then
+      // plays on where it was: that pause and those jumps aren't anyone's doing (the room jumped back to the start).
+      player.mediaChanges.listen((_) => quiet(GuestSession.settle)),
     ];
   }
 
@@ -111,7 +115,10 @@ class HostSession {
       player.rates.listen((_) => _sendState()),
       room.commands.listen(_apply),
     ];
-    _heartbeat = Timer.periodic(heartbeat, (_) => _sendState());
+    // Not while a stream opens (paused at 0 for a moment) or loads: friends would be sent back to the start.
+    _heartbeat = Timer.periodic(heartbeat, (_) {
+      if (!_intents._quiet && player.duration > Duration.zero) _sendState();
+    });
     _sendMedia();
   }
 

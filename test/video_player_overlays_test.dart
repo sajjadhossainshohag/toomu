@@ -79,6 +79,104 @@ void main() {
     expect(rotate.top, lessThan(80), reason: 'the buttons stay at the top, not in the middle of the video');
   });
 
+  Future<void> openWide(WidgetTester tester, Size size, {double textScale = 1, bool private = false}) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = size;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      Get.put(StorageService(await tempBox('overlays_${n++}', dir)));
+      Get.put(SettingsService().init());
+      Get.put(VideoSessionService())
+        ..items.add(
+          const VideoItem(
+            uri: 'https://v/1080.mp4',
+            title: 'All of Science Explained in like 10 minutes',
+            qualities: [
+              StreamQuality(label: '1080p60', quality: 1080, videoUri: 'https://v/1080.mp4', width: 1920, height: 1080),
+            ],
+          ),
+        )
+        ..private = private;
+    });
+    addTearDown(Get.reset);
+    Get.put<VideoPlaybackController>(_FakePlayback())
+      ..exiting.value = true
+      ..pipSupported.value = true
+      ..controlsVisible.value = true
+      ..rate.value = 1.75;
+    await tester.pumpWidget(
+      GetMaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: const VideoPlayerView(),
+      ),
+    );
+    await tester.pump();
+  }
+
+  testWidgets(
+    'with Watch together and Play on TV in the top bar its buttons are still big enough to tap on a 360 dp phone',
+    (tester) async {
+      await openWide(tester, const Size(1600, 900));
+      final full = tester.getRect(find.byTooltip('Rotate')).width;
+      await tester.pumpWidget(const SizedBox());
+      Get.reset();
+
+      for (final (size, scale) in const [(Size(360, 640), 1.0), (Size(320, 568), 1.0), (Size(360, 640), 2.0)]) {
+        await openWide(tester, size, textScale: scale);
+        expect(tester.takeException(), isNull);
+        final rotate = tester.getRect(find.byTooltip('Rotate'));
+        expect(rotate.right, lessThanOrEqualTo(size.width));
+        // A doubled font: the speed and quality texts alone are wider than the room, so only no overflow.
+        if (scale == 1) {
+          expect(
+            rotate.width,
+            greaterThanOrEqualTo(full * 0.6),
+            reason: '$size ×$scale: the buttons shrank to ${(rotate.width / full * 100).round()} % of their size',
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
+        Get.reset();
+      }
+    },
+  );
+
+  testWidgets('a narrow phone keeps Watch together, Play on TV, Audio and Subtitles one tap away under More', (
+    tester,
+  ) async {
+    await openWide(tester, const Size(360, 640));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    for (final label in ['Background play', 'Watch together', 'Play on TV', 'Audio', 'Subtitles']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+  });
+
+  testWidgets('the private folder\'s player has no Watch together or Play on TV, in the bar or under More', (
+    tester,
+  ) async {
+    await openWide(tester, const Size(360, 640), private: true);
+    expect(find.byTooltip('Watch together'), findsNothing);
+    expect(find.byTooltip('Play on TV'), findsNothing);
+    if (find.byTooltip('More').evaluate().isNotEmpty) {
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Watch together'), findsNothing);
+      expect(find.text('Play on TV'), findsNothing);
+    }
+  });
+
+  testWidgets('a wide window shows every top bar button in the bar, no More', (tester) async {
+    await openWide(tester, const Size(1280, 800));
+    for (final t in ['Background play', 'Watch together', 'Play on TV', 'Audio', 'Subtitles', 'Rotate']) {
+      expect(find.byTooltip(t), findsOneWidget, reason: t);
+    }
+    expect(find.byTooltip('More'), findsNothing);
+  });
+
   int paintOrder(WidgetTester tester, Finder f) => tester.allElements.toList().indexOf(f.evaluate().single);
 
   testWidgets('a loader shows while buffering, even with the controls up', (tester) async {

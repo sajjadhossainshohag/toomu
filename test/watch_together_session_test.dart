@@ -47,6 +47,19 @@ class FakePlayer implements TogetherPlayer {
   /// The person using this phone.
   void userPlay(bool p) => _playing.add(playing = p);
   void userSeek(Duration to) => _positions.add(position = to);
+  /// The same video opened again in another stream (a quality switch, the data saver's, a failed stream's
+  /// replacement): the app's player reports a stop (paused, at 0) and then the stream playing on where it was.
+  Future<void> reopenSameVideo() async {
+    final at = position;
+    _media.add(null);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    _playing.add(playing = false);
+    _positions.add(position = Duration.zero);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    _playing.add(playing = true);
+    _positions.add(position = at);
+  }
+
   void openMedia(WatchMedia m) {
     shareable = (media: m, file: null);
     _media.add(null);
@@ -142,5 +155,26 @@ void main() {
     host.openMedia(const WatchMedia.youtube('abcdefghijk', 'Next one'));
     await until(() => opened.length == 2, 'the next video opens');
     expect(opened.last.$1.id, 'abcdefghijk');
+  });
+
+  test("a friend's quality switch doesn't pause the room or send everyone back to the start", () async {
+    final (host, guest, _) = await together();
+    await until(() => guest.playing && guest.seeks.isNotEmpty, 'the friend catches up');
+    await Future<void>.delayed(GuestSession.settle * 2);
+    await guest.reopenSameVideo();
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(host.seeks.where((s) => s < const Duration(minutes: 1)), isEmpty,
+        reason: 'the stream starting over at 0 is not the friend seeking');
+    expect(host.playing, isTrue, reason: 'the stream stopping for a moment is not the friend pausing');
+  });
+
+  test("the host's quality switch doesn't send the friends back to the start", () async {
+    final (host, guest, _) = await together();
+    await until(() => guest.playing && guest.seeks.isNotEmpty, 'the friend catches up');
+    await Future<void>.delayed(GuestSession.settle * 2);
+    final before = guest.seeks.length;
+    await host.reopenSameVideo();
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(guest.seeks.skip(before).where((s) => s < const Duration(minutes: 1)), isEmpty);
   });
 }
