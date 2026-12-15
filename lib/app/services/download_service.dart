@@ -156,7 +156,10 @@ class DownloadService extends GetxService {
     ready = _load(after);
     ever(SettingsService.to.maxConcurrentDownloads, (_) => _pump());
     // After a reinstall Android shows the old files only once the media permission is granted again.
-    ever(PermissionService.to.mediaGrants, (_) => restoreLibrary());
+    ever(PermissionService.to.mediaGrants, (_) {
+      FolderScans.forget(); // listings made before the grant may miss files it now shows
+      restoreLibrary();
+    });
     _notify.setMethodCallHandler((call) async {
       if (call.method == 'action' && call.arguments is String) {
         await ready;
@@ -264,8 +267,9 @@ class DownloadService extends GetxService {
         _audioDir.path: DownloadKind.audio,
         _filesDir.path: DownloadKind.file,
       };
-      // Retried on each media grant: folders unchanged since the last try aren't listed again.
-      final found = await FolderScans.run((scan) => findLibraryFiles(dirs, scan));
+      // Listed afresh every time: a media grant shows Toomu more of a folder without changing the folder, so a
+      // listing kept from before the grant (FolderScans) would still hide the earlier install's files.
+      final found = await Isolate.run(() => findLibraryFiles(dirs));
       final known = {for (final t in tasks) t.filePath};
       final fresh = [for (final f in found) if (!known.contains(f.path)) f];
       tasks.addAll([for (final f in fresh) restoredTask(f)]);
@@ -837,9 +841,11 @@ class DownloadService extends GetxService {
     return Isolate.run(() => stale.fold<int>(0, (sum, p) => sum + _sizeOf(p)));
   }
 
-  /// Folders the finished downloads are in: Video, Audio and Files.
-  ({String video, String audio, String files}) get folders =>
-      (video: _videoDir.path, audio: _audioDir.path, files: _filesDir.path);
+  /// Folders the finished downloads are in: Video, Audio and Files; empty while unknown (before [ready], or
+  /// when they couldn't be made).
+  ({String video, String audio, String files}) get folders => _hasRoot
+      ? (video: _videoDir.path, audio: _audioDir.path, files: _filesDir.path)
+      : (video: '', audio: '', files: '');
 
   /// Partial data kept for unfinished downloads (paused, failed, waiting), for resuming.
   int get unfinishedBytes => tasks

@@ -105,6 +105,16 @@ void main() {
     expect(stored.map((t) => t['id']), unorderedEquals(['a', 'b', added.id]));
   });
 
+  test('Settings > Storage still opens when the download folder could not be made at start-up', () async {
+    await Directory(h.root).delete(recursive: true);
+    await File(h.root).writeAsString('x'); // storage that can't be written for now
+    final s = startBeforeFirstFrame(Completer<void>()..complete());
+    await s.ready;
+    expect(s.downloadRoot, '');
+    // What the Storage page measures: nothing there yet, rather than an error that leaves it loading.
+    expect(s.folders, (video: '', audio: '', files: ''));
+  });
+
   test('a saved list that cannot be read is not written over', () async {
     await h.downloads.write(AppConstants.kDownloadTasks, 'from another version');
     final s = startBeforeFirstFrame(Completer<void>()..complete());
@@ -132,6 +142,9 @@ void main() {
     final fields = List.filled(20, '0')..[18] = '12345'; // after the state (field 3)
     final stat = '4242 (ui thread x) S ${fields.join(' ')} 0 0';
     expect(StartupTiming.processAgeFrom(stat, '125.00 300.00\n'), const Duration(milliseconds: 1550));
+    // A name may hold ") " too: the fields are counted from the last ')'.
+    final odd = '4242 (x) S 1 (y) S ${fields.join(' ')} 0 0';
+    expect(StartupTiming.processAgeFrom(odd, '125.00 300.00\n'), const Duration(milliseconds: 1550));
     expect(StartupTiming.processAgeFrom('garbage', '1.0'), isNull);
   });
 }

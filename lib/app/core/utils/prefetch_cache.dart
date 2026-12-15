@@ -13,11 +13,16 @@ class PrefetchCache<K, V> {
   PrefetchCache({
     this.ttl = const Duration(seconds: 45),
     this.maxEntries = 8,
+    this.keep,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
   final Duration ttl;
   final int maxEntries;
+
+  /// Whether a finished lookup's answer is worth keeping (e.g. not "nothing found"); null: every answer is.
+  /// One that isn't is forgotten like a failed one, so the open looks again.
+  final bool Function(V value)? keep;
   final DateTime Function() _now;
 
   // Insertion order = least recently used first.
@@ -33,7 +38,10 @@ class PrefetchCache<K, V> {
     final entry = _Entry<V>(start(signal), signal, _now());
     _entries[key] = entry;
     entry.future.then<void>(
-      (_) => entry.done = true,
+      (value) {
+        entry.done = true;
+        if (keep?.call(value) == false && identical(_entries[key], entry)) _entries.remove(key);
+      },
       onError: (Object _) {
         entry.done = true;
         // A failed lookup isn't worth keeping: the open tries again.

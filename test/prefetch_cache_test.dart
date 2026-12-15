@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:toomu/app/core/utils/prefetch_cache.dart';
@@ -143,6 +144,17 @@ void main() {
       expect(await open, same(links));
     });
 
+    test('a press whose lookup found no links does not keep later opens from looking again', () async {
+      final yt = YoutubeProvider();
+      yt.prefetch('abc'); // a long press for the menu, say, while the network was down
+      pending['abc']!.complete(null);
+      await Future<void>.delayed(Duration.zero);
+      final open = yt.fastLinks('abc');
+      expect(lookups, 2, reason: 'nothing found is not an answer to keep');
+      pending['abc']!.complete(links);
+      expect(await open, same(links));
+    });
+
     test('pressing a card whose lookup is already running starts nothing more', () async {
       final yt = YoutubeProvider();
       final open = yt.fastLinks('abc');
@@ -183,5 +195,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(started, 2);
     expect(cancelled, 1);
+  });
+  testWidgets('a right click on a card (Windows) does not start a lookup', (tester) async {
+    var started = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: PressStart(
+        onStart: () => started++,
+        child: GestureDetector(onTap: () {}, child: const SizedBox(height: 120, child: Text('card'))),
+      ),
+    ));
+    final mouse = await tester.startGesture(
+      tester.getCenter(find.text('card')),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pump(const Duration(milliseconds: 80));
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(started, 0);
+
+    // The left button does, as a finger does.
+    await tester.tap(find.text('card'), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(started, 1);
   });
 }

@@ -520,7 +520,8 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   }
 
   // Lookups started by a press on a video card (PressStart), before the finger lifts.
-  static final _pressed = PrefetchCache<String, FastLinks?>();
+  // A lookup that found no links isn't kept: the open tries again (the network may be back).
+  static final _pressed = PrefetchCache<String, FastLinks?>(keep: (links) => links != null);
 
   /// A finger is on [videoId]'s card: its fast lookup starts now, so the tap finds it done or under way
   /// (the press gives it ~0.1-0.3 s). Nothing new when one is cached or running.
@@ -768,6 +769,8 @@ class YoutubeHttp extends YoutubeHttpClient {
     if (!'$url'.contains('/youtubei/v1/player')) return text;
     // How loud the video is: the player turns it down to YouTube's level.
     if (body?['videoId'] case final String id) YoutubeLoudness.remember(id, text);
+    // Most answers have no manifest links: returned as they are, without starting an isolate.
+    if (!text.contains('ManifestUrl')) return text;
     // A player answer is 0.1-0.5 MB: its decode and re-encode run off the UI thread.
     return parseOffThread(text, withoutManifests);
   }

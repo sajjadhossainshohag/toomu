@@ -54,6 +54,8 @@ class _PressStartState extends State<PressStart> {
   @override
   Widget build(BuildContext context) => Listener(
         onPointerDown: (e) {
+          // A right click (menu) or another mouse button doesn't open the video.
+          if (e.buttons & kPrimaryButton == 0) return;
           _down = e.position;
           _started = false;
           _timer?.cancel();
