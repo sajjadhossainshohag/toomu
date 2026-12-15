@@ -295,6 +295,25 @@ void main() {
     expect(player.plays, isEmpty);
   });
 
+  test('leaving the room right after changing the song stops the player only once nothing else runs on it',
+      () async {
+    // mpv aborted (a talloc canary) when the room's stop ran on the player while a read of the song's place was
+    // still under way, after a song change and a failed side filter.
+    final player = SlowReadPlayer();
+    final follower = SpeakerFollower(player, hostNow: RoomClock.now);
+    follower.update('/music/a.mp3', PlayState(playing: true, position: Duration.zero, at: RoomClock.now() + 100));
+    await until(() => player.playing, 'the song plays');
+    follower.update('/music/b.mp3', PlayState(playing: true, position: Duration.zero, at: RoomClock.now() + 100));
+    await until(() => player.opens.length == 2 && player.playing, 'the next song plays');
+    await until(() => player.reading, 'the phone measures itself');
+    await follower.dispose();
+    await follower.dispose(); // leaving twice (the app closing too) stops it once
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(player.overlaps, isEmpty);
+    expect(player.stops, 1);
+    expect(player.callsAfterStop, isEmpty);
+  });
+
   test("a quick next while a friend's phone is still opening the song doesn't hold that phone up", () async {
     final room = await openRoom();
     var opened = 0;
@@ -311,4 +330,49 @@ void main() {
         'the friend plays the next song with the host', timeout: const Duration(seconds: 2));
     expect((friend.plays.last - mine.plays.last).abs(), lessThan(40));
   });
+}
+
+/// A player whose position read takes a while (as a native call can), recording any call that starts while
+/// another is still running, and any call after it was stopped.
+class SlowReadPlayer extends FakeSpeakerPlayer {
+  bool reading = false;
+  int _busy = 0, stops = 0;
+  final overlaps = <String>[], callsAfterStop = <String>[];
+
+  Future<T> _call<T>(String name, Future<T> Function() f) async {
+    if (_busy > 0) overlaps.add(name);
+    if (stops > 0) callsAfterStop.add(name);
+    _busy++;
+    try {
+      return await f();
+    } finally {
+      _busy--;
+    }
+  }
+
+  @override
+  Future<Duration> position() => _call('position', () async {
+        reading = true;
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        reading = false;
+        return super.position();
+      });
+
+  @override
+  Future<void> seek(Duration to) => _call('seek', () => super.seek(to));
+
+  @override
+  Future<void> setSpeed(double s) => _call('speed', () => super.setSpeed(s));
+
+  @override
+  Future<void> play() => _call('play', super.play);
+
+  @override
+  Future<void> pause() => _call('pause', super.pause);
+
+  @override
+  Future<void> stop() => _call('stop', () async {
+        stops++;
+        await super.stop();
+      });
 }

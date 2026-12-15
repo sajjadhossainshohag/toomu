@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../services/video_session_service.dart';
+import 'native_calls.dart';
 import 'speaker_session.dart';
 import 'speaker_sync.dart';
 
@@ -22,6 +23,11 @@ import 'speaker_sync.dart';
 class MpvSpeakerPlayer implements SpeakerPlayer {
   Player? _p;
   SpeakerChannel _channel = SpeakerChannel.both;
+
+  /// Every call into mpv, one at a time (see [NativeCalls]); the `af` mpv has now, so an unchanged side isn't
+  /// set again (each set rebuilds mpv's audio filters).
+  final _calls = NativeCalls();
+  String _af = '';
 
   // Kept for the app's life once made: media_kit destroys mpv on the UI thread, which froze the app (see
   // VideoSessionService._ensurePlayer).
@@ -45,8 +51,9 @@ class MpvSpeakerPlayer implements SpeakerPlayer {
     );
     final mpv = p.platform;
     if (mpv is NativePlayer) {
-      void set(String name, String value) =>
-          mpv.setProperty(name, value).catchError((Object e) => debugPrint('[Speaker] mpv option $name: $e'));
+      void set(String name, String value) => unawaited(_calls
+          .run(() => mpv.setProperty(name, value))
+          .catchError((Object e) => debugPrint('[Speaker] mpv option $name: $e')));
       // Android's AudioTrack output: it says how much sound still waits to come out, so the position is what
       // people hear (and it is the video player's output too).
       if (Platform.isAndroid) VideoSessionService.androidAudioOptions.forEach(set);
@@ -73,8 +80,22 @@ class MpvSpeakerPlayer implements SpeakerPlayer {
     if (_channel == SpeakerChannel.both) return;
     debugPrint('[Speaker] channel filter failed ($why): playing both sides so the sound stays on');
     _channel = SpeakerChannel.both;
-    await _mpv?.setProperty('af', '').catchError((Object e) => debugPrint('[Speaker] af: $e'));
+    await _setAf('');
   }
+
+  /// Sets mpv's audio filter in turn, never while a song loads; false when mpv refused it.
+  Future<bool> _setAf(String af) => _calls.afterLoad(() async {
+        final mpv = _mpv;
+        if (mpv == null || af == _af) return true;
+        try {
+          await mpv.setProperty('af', af);
+          _af = af;
+          return true;
+        } catch (e) {
+          debugPrint('[Speaker] af: $e');
+          return false;
+        }
+      });
 
   @override
   SpeakerChannel get channel => _channel;
@@ -82,44 +103,42 @@ class MpvSpeakerPlayer implements SpeakerPlayer {
   @override
   Future<void> open(String url) async {
     final p = _player;
-    await p.open(Media(url), play: false);
-    if (p.state.duration > Duration.zero) return;
-    await p.stream.duration.firstWhere((d) => d > Duration.zero).timeout(const Duration(seconds: 15));
-  }
-
-  @override
-  Future<void> play() => _player.play();
-
-  @override
-  Future<void> pause() => _player.pause();
-
-  @override
-  Future<void> seek(Duration to) => _player.seek(to);
-
-  @override
-  Future<void> setSpeed(double speed) => _player.setRate(speed);
-
-  @override
-  Future<void> setChannel(SpeakerChannel channel) async {
-    _channel = channel;
-    await _mpv?.setProperty('af', channel.mpvFilter).catchError((Object e) {
-      debugPrint('[Speaker] af: $e');
-      _channel = SpeakerChannel.both;
+    await _calls.load(() => p.open(Media(url), play: false), () async {
+      if (p.state.duration > Duration.zero) return;
+      await p.stream.duration.firstWhere((d) => d > Duration.zero).timeout(const Duration(seconds: 15));
     });
   }
 
   @override
-  Future<Duration> position() async {
-    final mpv = _mpv;
-    if (mpv != null) {
-      // audio-pts: the sound coming out now (time-pos only moves once per chunk of sound written).
-      for (final name in const ['audio-pts', 'time-pos']) {
-        final v = double.tryParse(await mpv.getProperty(name));
-        if (v != null) return Duration(microseconds: (v * 1e6).round());
-      }
-    }
-    return _player.state.position;
+  Future<void> play() => _calls.run(_player.play);
+
+  @override
+  Future<void> pause() => _calls.run(_player.pause);
+
+  @override
+  Future<void> seek(Duration to) => _calls.run(() => _player.seek(to));
+
+  @override
+  Future<void> setSpeed(double speed) => _calls.run(() => _player.setRate(speed));
+
+  @override
+  Future<void> setChannel(SpeakerChannel channel) async {
+    _channel = channel;
+    if (!await _setAf(channel.mpvFilter)) _channel = SpeakerChannel.both;
   }
+
+  @override
+  Future<Duration> position() => _calls.run(() async {
+        final mpv = _mpv;
+        if (mpv != null) {
+          // audio-pts: the sound coming out now (time-pos only moves once per chunk of sound written).
+          for (final name in const ['audio-pts', 'time-pos']) {
+            final v = double.tryParse(await mpv.getProperty(name));
+            if (v != null) return Duration(microseconds: (v * 1e6).round());
+          }
+        }
+        return _player.state.position;
+      });
 
   @override
   Duration get duration => _p?.state.duration ?? Duration.zero;
@@ -128,7 +147,9 @@ class MpvSpeakerPlayer implements SpeakerPlayer {
   Future<void> stop() async {
     final p = _p;
     if (p == null) return;
-    await p.stop();
-    await p.setRate(1);
+    await _calls.run(() async {
+      await p.stop();
+      await p.setRate(1);
+    });
   }
 }
