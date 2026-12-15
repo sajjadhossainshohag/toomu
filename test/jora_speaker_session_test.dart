@@ -142,6 +142,44 @@ void main() {
     expect(host.members.value.first.channel, SpeakerChannel.left);
   });
 
+  test("a friend's Wi-Fi blip doesn't take it out of the room: it plays on, in step, on its side", () async {
+    final delays = RoomGuest.reconnectDelays;
+    RoomGuest.reconnectDelays = const [Duration(milliseconds: 50), Duration(milliseconds: 100)];
+    addTearDown(() => RoomGuest.reconnectDelays = delays);
+    final room = await openRoom();
+    final friend = FakeSpeakerPlayer();
+    final guest = await joinRoom(room, 'Redmi', friend);
+    await until(() => room.members.value.isNotEmpty, 'the friend joined');
+    final mine = FakeSpeakerPlayer();
+    final host = hostWith(room, mine);
+    host.stereo();
+    await until(() => mine.playing && friend.playing && friend.channel == SpeakerChannel.right, 'stereo plays');
+    final id = room.members.value.single.id;
+
+    await room.dropLinks();
+    host.setChannel(id, SpeakerChannel.left); // missed by the friend while its link is down
+    await until(() => room.members.value.isNotEmpty && !guest.room.reconnecting.value, 'the friend is back');
+    expect(guest.room.endReason, isNull);
+    expect(room.members.value.single.id, id);
+    await until(() => friend.channel == SpeakerChannel.left, 'the friend is told its side again');
+    expect(friend.opens, hasLength(1), reason: 'the song is not opened again');
+    expect(host.members.value.last.channel, SpeakerChannel.left);
+
+    host.pause();
+    final pauseAt = host.timeline.value!;
+    await until(() => !mine.playing && !friend.playing, 'both paused after the blip');
+    expect((friend.pauses.last - pauseAt.at).abs(), lessThan(40));
+  });
+
+  test("a song deleted from the host phone mid-room doesn't leave everyone waiting in silence", () async {
+    final room = await openRoom();
+    final mine = FakeSpeakerPlayer(cantOpen: (url) => url == songs.first.path);
+    final host = hostWith(room, mine);
+    await until(() => host.index.value == 1, 'the room goes on to the next song');
+    await until(() => mine.playing, 'the next song plays');
+    expect(mine.opens.last, songs[1].path);
+  });
+
   test("a phone whose player can't play one side tells the host it plays both", () async {
     final room = await openRoom();
     final old = FakeSpeakerPlayer(refusesFilter: true);

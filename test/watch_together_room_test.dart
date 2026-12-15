@@ -89,6 +89,84 @@ void main() {
     await guest.ended.timeout(const Duration(seconds: 5));
   });
 
+  test('friends are told the host ended the room, not that the connection was lost', () async {
+    final host = RoomHost('Host');
+    final port = await host.start(port: 0);
+    final guest = await RoomGuest.join('127.0.0.1', port, name: 'Guest');
+    await host.stop();
+    await guest.ended.timeout(const Duration(seconds: 5));
+    expect(guest.endReason, RoomEnd.host);
+  });
+
+  group('a Wi-Fi blip', () {
+    setUp(() {
+      final before = RoomGuest.reconnectDelays;
+      RoomGuest.reconnectDelays = const [Duration(milliseconds: 50), Duration(milliseconds: 100), Duration(milliseconds: 200)];
+      addTearDown(() => RoomGuest.reconnectDelays = before);
+    });
+
+    test("a friend's short Wi-Fi blip doesn't end the room: it gets back in as the same member, in step", () async {
+      final host = RoomHost('Host', kind: RoomKind.speaker);
+      final port = await host.start(port: 0);
+      addTearDown(host.stop);
+      final guest = await RoomGuest.join('127.0.0.1', port, name: 'Redmi', kind: RoomKind.speaker);
+      addTearDown(guest.leave);
+      while (host.members.value.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final id = host.members.value.single.id;
+      host.load(const WatchMedia.youtube('abcdefghijk', 'Song'));
+      host.sendState(const PlayState(playing: true, position: Duration(seconds: 5), at: 1000));
+      await next(guest.states);
+      final media = guest.media;
+      var reloads = 0;
+      final sub = guest.loads.skip(1).listen((_) => reloads++);
+      addTearDown(sub.cancel);
+
+      await host.dropLinks();
+      while (host.members.value.isEmpty || guest.reconnecting.value) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(guest.endReason, isNull, reason: 'still in the room');
+      expect(host.members.value.single.id, id, reason: 'the same member as before the blip');
+      expect(guest.media, media);
+      expect(reloads, 0, reason: 'the same song is not opened again');
+
+      // Changes made after the blip reach it.
+      final states = next(guest.states.skip(1));
+      host.sendState(const PlayState(playing: false, position: Duration(seconds: 9), at: 2000));
+      expect((await states).position, const Duration(seconds: 9));
+    });
+
+    test("a friend who can't get back in is told the connection was lost, not that the host ended the room",
+        () async {
+      final host = RoomHost('Host');
+      final port = await host.start(port: 0);
+      addTearDown(host.stop);
+      final guest = await RoomGuest.join('127.0.0.1', port, name: 'Guest');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await host.vanish();
+      await guest.ended.timeout(const Duration(seconds: 10));
+      expect(guest.endReason, RoomEnd.lost);
+      expect(roomEndedText(guest.endReason, 'Galaxy A54'), "Lost the connection to Galaxy A54's room.");
+      expect(roomEndedText(RoomEnd.host, 'Galaxy A54'), 'Galaxy A54 ended the room.');
+    });
+
+    test('leaving the room on purpose does not try to get back in', () async {
+      final host = RoomHost('Host');
+      final port = await host.start(port: 0);
+      addTearDown(host.stop);
+      final guest = await RoomGuest.join('127.0.0.1', port, name: 'Guest');
+      while (host.members.value.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await guest.leave();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(guest.endReason, RoomEnd.left);
+      expect(host.members.value, isEmpty);
+    });
+  });
+
   test('rooms on the network are found by asking the addresses around', () async {
     final host = RoomHost('Living room TV phone');
     final port = await host.start(port: 0);

@@ -14,7 +14,11 @@ class FakeSpeakerPlayer implements SpeakerPlayer {
     this.length = const Duration(minutes: 3),
     this.refusesFilter = false,
     this.openTime,
+    this.cantOpen,
   });
+
+  /// Links this player can't open (a deleted file, say).
+  final bool Function(String url)? cantOpen;
 
   final int latency;
 
@@ -66,6 +70,7 @@ class FakeSpeakerPlayer implements SpeakerPlayer {
     final mine = ++_opening;
     await Future<void>.delayed(openTime?.call(url) ?? const Duration(milliseconds: 20));
     if (mine != _opening) throw StateError('replaced by a newer song');
+    if (cantOpen?.call(url) ?? false) throw StateError("can't open $url");
     _open = true;
     playing = false;
     _base = Duration.zero;

@@ -90,7 +90,7 @@ class WatchTogetherService extends GetxService {
     role.value = TogetherRole.guest;
     unawaited(link.ended.then((_) {
       if (identical(_link, link)) {
-        showSnack('Watch together', '${hostName.value ?? 'Your friend'} ended the room.');
+        showSnack('Watch together', roomEndedText(link.endReason, hostName.value));
         unawaited(leave());
       }
     }));

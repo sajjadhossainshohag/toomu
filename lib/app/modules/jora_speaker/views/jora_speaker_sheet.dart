@@ -239,7 +239,9 @@ class _GuestView extends StatelessWidget {
     final ink = ColorConstants.textOn(context.isDark);
     final brand = BrandColors.of(context);
     final side = service.channel.value;
-    final problem = service.problem.value;
+    final problem = service.reconnecting.value
+        ? 'Connection lost, reconnecting to ${service.hostName.value ?? 'the host'}…'
+        : service.problem.value;
     final playing = service.timeline.value?.playing ?? false;
     return ListView(shrinkWrap: true, children: <Widget>[
       _SongCard(

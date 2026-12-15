@@ -381,8 +381,10 @@ class SpeakerHost {
         queue = List.unmodifiable(tracks),
         follower = SpeakerFollower(player, hostNow: RoomClock.now) {
     _subs = [room.messages.listen(_onMessage)];
+    _present.addAll(room.members.value.map((m) => m.id));
     room.members.addListener(_membersChanged);
     follower.error.addListener(_publish);
+    follower.problem.addListener(_cantPlay);
     _tick = Timer.periodic(SpeakerFollower.checkEvery, (_) => _checkEnd());
     _load(index.clamp(0, queue.length - 1), start);
     _publish();
@@ -416,7 +418,9 @@ class SpeakerHost {
   /// Every phone in the room, this one first.
   final members = ValueNotifier<List<SpeakerMember>>(const []);
 
+  // Kept for friends who dropped out too: one back from a Wi-Fi blip gets its side again.
   final _channels = <int, SpeakerChannel>{0: SpeakerChannel.both};
+  final _present = <int>{};
   final _plays = <int, SpeakerChannel>{};
   final _errors = <int, int?>{};
 
@@ -506,6 +510,18 @@ class SpeakerHost {
     }
   }
 
+  /// This phone can't open the song (deleted since the room started, or a file its player can't read): the
+  /// room would wait on it forever (its length never known), so it goes on to the next one, or stops.
+  void _cantPlay() {
+    if (follower.problem.value == null || !playing) return;
+    debugPrint('[Speaker] skipping ${track.title}: ${follower.problem.value}');
+    if (index.value + 1 < queue.length) {
+      _load(index.value + 1, Duration.zero);
+    } else {
+      _set(PlayState(playing: false, position: Duration.zero, at: RoomClock.now()));
+    }
+  }
+
   /// Gives phone [id] (0: this one) a side of the song.
   void setChannel(int id, SpeakerChannel channel) {
     _channels[id] = channel;
@@ -544,7 +560,14 @@ class SpeakerHost {
 
   void _membersChanged() {
     final ids = room.members.value.map((m) => m.id).toSet();
-    _channels.removeWhere((id, _) => id != 0 && !ids.contains(id));
+    // A phone (back) in the room is told its side: the host is the truth, the phone may have missed a change.
+    for (final id in ids.difference(_present)) {
+      final c = _channels[id];
+      if (c != null) room.send({'t': 'channel', 'ch': c.name}, to: id);
+    }
+    _present
+      ..clear()
+      ..addAll(ids);
     _plays.removeWhere((id, _) => !ids.contains(id));
     _errors.removeWhere((id, _) => !ids.contains(id));
     _publish();
@@ -574,6 +597,7 @@ class SpeakerHost {
     _tick.cancel();
     room.members.removeListener(_membersChanged);
     follower.error.removeListener(_publish);
+    follower.problem.removeListener(_cantPlay);
     for (final s in _subs) {
       await s.cancel();
     }

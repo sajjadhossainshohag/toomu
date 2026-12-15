@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 // media_kit_video's screen lock counts who needs the screen on (its videos, and this room): turning it off
@@ -8,6 +9,7 @@ import 'package:get/get.dart';
 // ignore: implementation_imports
 import 'package:media_kit_video/src/utils/wakelock.dart';
 
+import '../core/utils/host_os.dart';
 import '../modules/jora_speaker/mpv_speaker_player.dart';
 import '../modules/jora_speaker/speaker_session.dart';
 import '../modules/jora_speaker/speaker_sync.dart';
@@ -38,6 +40,9 @@ class JoraSpeakerService extends GetxService {
   final hostName = RxnString();
   final friends = <String>[].obs;
 
+  /// Guest: the link to the host dropped and is being made again (the song plays on meanwhile).
+  final reconnecting = false.obs;
+
   /// The song the room plays, its place in the host's list, and the room's timeline.
   final title = RxnString();
   final index = 0.obs;
@@ -64,6 +69,36 @@ class JoraSpeakerService extends GetxService {
   static SpeakerPlayer Function() newPlayer = MpvSpeakerPlayer.new;
 
   SpeakerPlayer get _player => _speaker ??= newPlayer();
+
+  /// Tells the person something (the app's top alert); a stand-in in tests, which have no screen.
+  @visibleForTesting
+  static void Function(String message) say = (m) => showSnack('Jora Speaker', m);
+
+  /// Takes Android's audio focus for the room (the room's mpv player doesn't ask for it itself) and gives the
+  /// focus changes after it: a call, or another app starting its sound. Null where there is no audio focus
+  /// (Windows). A stand-in in tests.
+  @visibleForTesting
+  static Future<Stream<AudioInterruptionEvent>?> Function() takeAudioFocus = _takeAudioFocus;
+
+  /// Gives the audio focus back, so the app the room interrupted can go on.
+  @visibleForTesting
+  static Future<void> Function() releaseAudioFocus = _releaseAudioFocus;
+
+  static Future<Stream<AudioInterruptionEvent>?> _takeAudioFocus() async {
+    if (!HostOs.usesAudioSession) return null;
+    final session = await AudioSession.instance;
+    // The music player's session (music); one focus for the whole app, shared with it.
+    await session.setActive(true);
+    return session.interruptionEventStream;
+  }
+
+  static Future<void> _releaseAudioFocus() async {
+    if (!HostOs.usesAudioSession) return;
+    await (await AudioSession.instance).setActive(false);
+  }
+
+  /// The host's room was paused by a call (or another app's short sound): it plays on when that ends.
+  bool _resumeAfterInterruption = false;
 
   /// A room is being started or joined: a second one would drive the same player (two taps, or Join tapped
   /// while hosting starts).
@@ -121,14 +156,31 @@ class JoraSpeakerService extends GetxService {
       tracks.add(SpeakerTrack(title: t.title, path: path, subtitle: t.subtitle));
     }
     if (start == null) {
-      showSnack('Jora Speaker', "This song isn't saved on this phone, so it can't be shared.");
+      say("This song isn't saved on this phone, so it can't be shared.");
       return;
     }
+    await _hostRoom(tracks, start: start, from: audio.position.value, session: session);
+  }
+
+  /// Hosts a room playing [tracks] from song [index] at [from] (the music player's queue, in the app).
+  @visibleForTesting
+  Future<void> hostTracks(List<SpeakerTrack> tracks, {int index = 0, Duration from = Duration.zero}) async {
+    if (role.value != SpeakerRole.none || _starting || tracks.isEmpty) return;
+    _starting = true;
+    try {
+      await _hostRoom(tracks, start: index, from: from, session: _session);
+    } finally {
+      _starting = false;
+    }
+  }
+
+  /// [session]: the [_session] the start began in (a leave since gives it up).
+  Future<void> _hostRoom(List<SpeakerTrack> tracks, {required int start, required Duration from, required int session}) async {
     final room = RoomHost(deviceName, kind: RoomKind.speaker);
     try {
       await room.start();
     } catch (e) {
-      showSnack('Jora Speaker', "Couldn't start the room: $e");
+      say("Couldn't start the room: $e");
       return;
     }
     await _quietOthers();
@@ -145,7 +197,7 @@ class JoraSpeakerService extends GetxService {
       tracks: tracks,
       hostName: deviceName,
       index: start,
-      start: audio.position.value,
+      start: from,
     );
     count.value = tracks.length;
     _listen(host.members, () => members.assignAll(host.members.value));
@@ -158,10 +210,18 @@ class JoraSpeakerService extends GetxService {
     channel.value = SpeakerChannel.both;
     role.value = SpeakerRole.host;
     _watchOthers();
+    await _holdAudioFocus();
     debugPrint('[Speaker] hosting on ${addresses.join(', ')}:${room.port}');
   }
 
-  void togglePlay() => _host?.togglePlay();
+  void togglePlay() {
+    _resumeAfterInterruption = false;
+    final host = _host;
+    if (host == null) return;
+    // Another app's music took the sound for good (Android dropped the room's focus): playing takes it back.
+    if (!host.playing) unawaited(_holdAudioFocus());
+    host.togglePlay();
+  }
   void next() => _host?.next();
   void previous() => _host?.previous();
   void seek(Duration to) => _host?.seek(to);
@@ -217,6 +277,7 @@ class JoraSpeakerService extends GetxService {
     _link = link;
     final guest = _guest = SpeakerGuest(link, _player);
     _listen(link.hostName, () => hostName.value = link.hostName.value);
+    _listen(link.reconnecting, () => reconnecting.value = link.reconnecting.value);
     _listen(link.guestNames, () => friends.assignAll([...link.guestNames.value]..remove(deviceName)));
     _listen(guest.channel, () => channel.value = guest.channel.value);
     final loads = link.loads.listen((m) => title.value = m.title);
@@ -226,9 +287,10 @@ class JoraSpeakerService extends GetxService {
     channel.value = SpeakerChannel.both;
     role.value = SpeakerRole.guest;
     _watchOthers();
+    await _holdAudioFocus();
     unawaited(link.ended.then((_) {
       if (identical(_link, link)) {
-        showSnack('Jora Speaker', '${hostName.value ?? 'Your friend'} ended the room.');
+        say(roomEndedText(link.endReason, hostName.value));
         unawaited(leave());
       }
     }));
@@ -264,16 +326,73 @@ class JoraSpeakerService extends GetxService {
     members.clear();
     friends.clear();
     hostName.value = null;
+    reconnecting.value = false;
     title.value = null;
     timeline.value = null;
     errorMs.value = null;
     problem.value = null;
+    _resumeAfterInterruption = false;
+    final hadRoom = host != null || guest != null;
     if (host != null) {
       final path = host.track.path, at = host.position;
       await host.end();
       unawaited(_handBack(path, at));
     }
     await guest?.leave();
+    if (hadRoom && !_othersPlaying) {
+      try {
+        await releaseAudioFocus();
+      } catch (e) {
+        debugPrint('[Speaker] audio focus: $e');
+      }
+    }
+  }
+
+  /// The app's music or video plays (and needs the app's audio focus kept).
+  bool get _othersPlaying =>
+      (Get.isRegistered<AudioPlayerService>() && AudioPlayerService.to.playing.value) ||
+      (Get.isRegistered<VideoSessionService>() && VideoSessionService.to.playing.value);
+
+  /// Subscribed to the focus changes (once per room).
+  StreamSubscription<AudioInterruptionEvent>? _focusEvents;
+
+  Future<void> _holdAudioFocus() async {
+    final session = _session;
+    final Stream<AudioInterruptionEvent>? events;
+    try {
+      events = await takeAudioFocus();
+    } catch (e) {
+      debugPrint('[Speaker] audio focus: $e');
+      return;
+    }
+    if (events == null || session != _session || _focusEvents != null) return;
+    final sub = _focusEvents = events.listen(_interrupted);
+    _cleanups.add(() {
+      sub.cancel();
+      if (identical(_focusEvents, sub)) _focusEvents = null;
+    });
+  }
+
+  /// A call, or another app taking the sound: a host's room pauses for everyone (and plays on after a call), a
+  /// friend's phone leaves the room. A short "duck" (a notification) is let through.
+  void _interrupted(AudioInterruptionEvent e) {
+    if (e.type == AudioInterruptionType.duck) return;
+    if (e.begin) {
+      if (role.value == SpeakerRole.host) {
+        if (_host?.playing ?? false) {
+          _host!.pause();
+          // Another app's music (focus lost for good) is no call that ends: the room waits for the host.
+          _resumeAfterInterruption = e.type == AudioInterruptionType.pause;
+          say('Paused for everyone: a call or another app is using the sound.');
+        }
+      } else if (role.value == SpeakerRole.guest) {
+        say('Left the room: a call or another app is using the sound.');
+        unawaited(leave());
+      }
+    } else if (_resumeAfterInterruption) {
+      _resumeAfterInterruption = false;
+      if (role.value == SpeakerRole.host && !(_host?.playing ?? true)) _host!.play();
+    }
   }
 
   /// After hosting, the music player is left (paused) on the song and place the room got to.
@@ -319,10 +438,10 @@ class JoraSpeakerService extends GetxService {
       if (role.value == SpeakerRole.host) {
         if (_host?.playing ?? false) {
           _host!.pause();
-          showSnack('Jora Speaker', 'Paused for everyone while this phone plays something else.');
+          say('Paused for everyone while this phone plays something else.');
         }
       } else if (role.value == SpeakerRole.guest) {
-        showSnack('Jora Speaker', 'Left the room: this phone plays something else.');
+        say('Left the room: this phone plays something else.');
         unawaited(leave());
       }
     }

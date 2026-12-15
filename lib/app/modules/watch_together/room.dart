@@ -190,6 +190,8 @@ class RoomHost {
   final _sockets = <WebSocket>{};
   final _guests = <WebSocket, RoomMember>{};
   var _nextId = 1;
+  // A guest's own random token -> its number, so a friend back from a Wi-Fi blip is the same member.
+  final _ids = <String, int>{};
   final _commands = StreamController<({bool? playing, Duration? position})>.broadcast();
   final _messages = StreamController<({int from, Map message})>.broadcast();
   final guestNames = ValueNotifier<List<String>>(const []);
@@ -254,7 +256,11 @@ class RoomHost {
   }
 
   Future<void> stop() async {
-    _broadcast({'t': 'end'});
+    // Every link, also one whose hello is still on its way: a friend told nothing would try to get back in.
+    final end = jsonEncode({'t': 'end'});
+    for (final g in _sockets.toList()) {
+      _send(g, end);
+    }
     for (final g in _sockets.toList()) {
       await g.close().catchError((_) {});
     }
@@ -322,7 +328,14 @@ class RoomHost {
               return;
             }
             final guest = (m['name'] as String?)?.trim().isNotEmpty == true ? m['name'] as String : 'A friend';
-            _guests[ws] = RoomMember(_guests[ws]?.id ?? _nextId++, guest);
+            final token = m['id'] is String ? m['id'] as String : null;
+            final id = _guests[ws]?.id ?? (token == null ? _nextId++ : _ids.putIfAbsent(token, () => _nextId++));
+            // Back from a blip before the host noticed the old link was dead: the old link goes.
+            for (final old in _guests.entries.where((e) => e.key != ws && e.value.id == id).toList()) {
+              _guests.remove(old.key);
+              unawaited(old.key.close().catchError((_) {}));
+            }
+            _guests[ws] = RoomMember(id, guest);
             _names();
             _send(ws, jsonEncode({'t': 'welcome', 'host': name}));
             if (_media != null) _send(ws, jsonEncode({'t': 'load', 'media': _media!.toJson()}));
@@ -356,6 +369,22 @@ class RoomHost {
     members.value = List.unmodifiable(_guests.values);
     guestNames.value = List.unmodifiable(_guests.values.map((g) => g.name));
     _broadcast({'t': 'guests', 'names': guestNames.value});
+  }
+
+  /// Cuts every friend's link without ending the room, as a Wi-Fi blip would.
+  @visibleForTesting
+  Future<void> dropLinks() async {
+    for (final g in _sockets.toList()) {
+      await g.close().catchError((_) {});
+    }
+  }
+
+  /// The host phone gone without a word (the app killed, the phone off the Wi-Fi): no `end` is sent.
+  @visibleForTesting
+  Future<void> vanish() async {
+    await _server?.close(force: true);
+    _server = null;
+    await dropLinks();
   }
 
   /// [file] with HTTP ranges: guests' players read it piece by piece and seek in it.
@@ -414,13 +443,54 @@ class RoomHost {
   }
 }
 
-/// A guest's side: the link to the host's room.
+/// Why a guest's room ended.
+enum RoomEnd {
+  /// The host ended it (or turned this phone away).
+  host,
+
+  /// The link to the host was lost and couldn't be made again.
+  lost,
+
+  /// This phone left.
+  left,
+}
+
+/// What a friend is told when its room ended without it leaving: the host ended it, or the link was lost.
+String roomEndedText(RoomEnd? why, String? hostName) => why == RoomEnd.lost
+    ? "Lost the connection to ${hostName ?? 'your friend'}'s room."
+    : '${hostName ?? 'Your friend'} ended the room.';
+
+/// A guest's side: the link to the host's room. A link that drops (a Wi-Fi blip, the phone switching access
+/// points) is made again for a short while ([reconnectDelays]); the room ends only when that fails.
 class RoomGuest {
-  RoomGuest._(this.address, this.port, this._ws);
+  RoomGuest._(this.address, this.port, this._ws, this._name, this._kind);
 
   final String address;
   final int port;
-  final WebSocket _ws;
+  WebSocket _ws;
+  final String _name;
+  final RoomKind _kind;
+
+  /// This phone's own token for the room, so the host knows it again after a blip.
+  final String _token = List.generate(16, (_) => Random.secure().nextInt(16).toRadixString(16)).join();
+  bool _left = false;
+
+  /// After a lost link, the waits before each try to get back in (about 15 s in all).
+  @visibleForTesting
+  static List<Duration> reconnectDelays = const [
+    Duration(milliseconds: 500),
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 3),
+    Duration(seconds: 4),
+    Duration(seconds: 4),
+  ];
+
+  /// The link dropped and is being made again.
+  final reconnecting = ValueNotifier<bool>(false);
+
+  /// Why the room ended (null while in it).
+  RoomEnd? endReason;
 
   final hostName = ValueNotifier<String?>(null);
   final guestNames = ValueNotifier<List<String>>(const []);
@@ -447,7 +517,7 @@ class RoomGuest {
     yield* later;
   }
 
-  /// Completes when the host ends the room or the link is lost.
+  /// Completes when the host ends the room, this phone leaves, or the link is lost for good ([endReason]).
   Future<void> get ended => _ended.future;
 
   /// Messages of the room's own kind from the host (types this class doesn't handle itself).
@@ -474,16 +544,51 @@ class RoomGuest {
     RoomKind kind = RoomKind.watch,
     Duration pingEvery = const Duration(seconds: 3),
   }) async {
-    final ws = await WebSocket.connect('ws://$address:$port${WatchTogether.syncPath}')
-        .timeout(const Duration(seconds: 5));
-    final guest = RoomGuest._(address, port, ws);
-    guest._listen();
-    guest._sendHost({'t': 'hello', 'name': name, if (kind != RoomKind.watch) 'kind': kind.name});
-    for (var i = 0; i < 6; i++) {
-      Timer(Duration(milliseconds: 60 * i), guest._ping);
-    }
+    final ws = await _connect(address, port, const Duration(seconds: 5));
+    final guest = RoomGuest._(address, port, ws, name, kind);
+    guest._hello();
     guest._pings = Timer.periodic(pingEvery, (_) => guest._ping());
     return guest;
+  }
+
+  static Future<WebSocket> _connect(String address, int port, Duration timeout) =>
+      WebSocket.connect('ws://$address:$port${WatchTogether.syncPath}').timeout(timeout);
+
+  /// Says who this phone is on a new link, then a few quick pings to (re)find the host's clock.
+  void _hello() {
+    _listen(_ws);
+    _sendHost({'t': 'hello', 'name': _name, 'id': _token, if (_kind != RoomKind.watch) 'kind': _kind.name});
+    for (var i = 0; i < 6; i++) {
+      Timer(Duration(milliseconds: 60 * i), _ping);
+    }
+  }
+
+  /// The link dropped without the host ending the room: tries to get back in, and ends the room only when that
+  /// fails. Meanwhile the player plays on with what it knows; the host's welcome brings it up to date.
+  Future<void> _reconnect() async {
+    if (_left || _ended.isCompleted || reconnecting.value) return;
+    reconnecting.value = true;
+    debugPrint('[Together] link to $address:$port lost, reconnecting');
+    try {
+      for (final wait in reconnectDelays) {
+        await Future<void>.delayed(wait);
+        if (_left || _ended.isCompleted) return;
+        try {
+          final ws = await _connect(address, port, const Duration(seconds: 3));
+          if (_left || _ended.isCompleted) {
+            unawaited(ws.close().catchError((_) {}));
+            return;
+          }
+          _ws = ws;
+          _hello();
+          debugPrint('[Together] back in the room at $address:$port');
+          return;
+        } catch (_) {}
+      }
+      _end(RoomEnd.lost);
+    } finally {
+      reconnecting.value = false;
+    }
   }
 
   void _ping() {
@@ -499,10 +604,15 @@ class RoomGuest {
     } catch (_) {}
   }
 
-  void _listen() {
-    _ws.pingInterval = const Duration(seconds: 5);
-    _ws.listen(
+  void _listen(WebSocket ws) {
+    ws.pingInterval = const Duration(seconds: 5);
+    void dropped() {
+      if (identical(ws, _ws)) unawaited(_reconnect());
+    }
+
+    ws.listen(
       (data) {
+        if (!identical(ws, _ws)) return;
         final m = _decode(data);
         if (m == null) return;
         switch (m['t']) {
@@ -515,7 +625,8 @@ class RoomGuest {
             if (clock.count >= 3 && !_clockReady.isCompleted) _clockReady.complete();
           case 'load':
             final w = WatchMedia.fromJson(m['media']);
-            if (w != null) {
+            // The same thing again (the host's welcome after a blip): nothing to reopen.
+            if (w != null && w != media) {
               media = w;
               state = null;
               _media.add(w);
@@ -526,13 +637,13 @@ class RoomGuest {
           case 'guests':
             guestNames.value = List.unmodifiable((m['names'] as List? ?? const []).whereType<String>());
           case 'end':
-            _end();
+            _end(RoomEnd.host);
           default:
             if (!_messages.isClosed) _messages.add(m);
         }
       },
-      onDone: _end,
-      onError: (Object _) => _end(),
+      onDone: dropped,
+      onError: (Object _) => dropped(),
       cancelOnError: true,
     );
   }
@@ -545,13 +656,16 @@ class RoomGuest {
       });
 
   Future<void> leave() async {
+    _left = true;
+    _end(RoomEnd.left);
     await _ws.close().catchError((_) {});
-    _end();
   }
 
-  void _end() {
+  void _end(RoomEnd why) {
     _pings?.cancel();
-    if (!_ended.isCompleted) _ended.complete();
+    if (_ended.isCompleted) return;
+    endReason = why;
+    _ended.complete();
   }
 }
 
