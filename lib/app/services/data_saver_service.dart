@@ -227,6 +227,9 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
   @visibleForTesting
   static Duration stepDownAfter = const Duration(seconds: 6);
 
+  @visibleForTesting
+  bool Function()? debugBusy;
+
   /// Records the switches instead of making them (tests).
   @visibleForTesting
   void Function(VideoItem item)? debugSwitch;
@@ -251,16 +254,37 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
     _pending?.cancel();
     _pendingTarget = target;
     final up = target.quality > (item.currentQuality?.quality ?? 0);
-    _pending = Timer(up ? stepUpAfter : stepDownAfter, () {
-      _pendingTarget = null;
+    void fire() {
       final now = _session?.current;
-      if (now == null || now.resumeKey != item.resumeKey) return;
+      if (now == null || now.resumeKey != item.resumeKey) {
+        _pendingTarget = null;
+        return;
+      }
+      // Loading (no position yet: the switch would start it over) or a seek in progress: a little later.
+      if (_busy()) {
+        _pending = Timer(stepUpAfter, fire);
+        return;
+      }
+      _pendingTarget = null;
       final still = targetFor(now, saverOn: active.value, viewPx: _viewPx);
       if (still == null || still.quality != target.quality) return;
       debugPrint('[DataSaver] ${now.currentQuality?.label} → ${still.label} '
           '(${active.value ? 'what the view shows' : 'saver off'})');
       unawaited(_switchTo(now.withQuality(still)));
-    });
+    }
+
+    _pending = Timer(up ? stepUpAfter : stepDownAfter, fire);
+  }
+
+  /// The player is loading, buffering or being dragged to another point: not the moment to switch streams.
+  bool _busy() {
+    final debug = debugBusy;
+    if (debug != null) return debug();
+    final session = _session;
+    if (session == null || !session.hasPlayer) return false;
+    final state = session.player.state;
+    if (state.buffering || state.duration == Duration.zero) return true;
+    return Get.isRegistered<VideoPlaybackController>() && Get.find<VideoPlaybackController>().seekPreview.value != null;
   }
 
   Future<void> _switchTo(VideoItem item) async {
@@ -295,9 +319,12 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
     to.videoOffBySaver = true;
   }
 
-  /// Visible again (the player turns the picture back on itself).
+  /// Visible again: the picture the saver turned off comes back. Also when the screen comes back on with the
+  /// PiP window showing, which Flutter's lifecycle doesn't report (the player hears it from Android).
   static void shown() {
-    if (Get.isRegistered<DataSaverService>()) to.videoOffBySaver = false;
+    if (!Get.isRegistered<DataSaverService>() || !to.videoOffBySaver) return;
+    to.videoOffBySaver = false;
+    to._session?.setVideoEnabled(true);
   }
 
   // ------------------------------------------------------------------ meter
@@ -376,14 +403,19 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
     if (_dirty && clock().difference(_savedAt) > const Duration(minutes: 1)) saveMeter();
   }
 
-  /// AV1 picked because the phone lists a hardware decoder for it, but mpv decodes it on the CPU (its decoder
-  /// build may lack AV1 on MediaCodec): never AV1 again on this system build, and this video goes back to the
-  /// usual codec, before it heats the phone.
+  /// A codec the saver traded into (AV1, VP9) because the phone lists a hardware decoder for it, but mpv decodes
+  /// it on the CPU (its decoder build may lack it on MediaCodec, or the chip can't take this size): never that
+  /// codec again on this system build, and this video goes back to the usual one, before it heats the phone.
+  /// Judged only from mpv's answer for a picture being decoded with hardware decoding on: an empty answer (the
+  /// decoder is still starting) or a picture turned off says nothing.
   @visibleForTesting
   Future<void> checkDecoder(VideoItem item) async {
     final now = item.currentQuality;
-    if (now == null || now.codec != 'AV1' || now.plain == null || _checkedDecoderFor == item.resumeKey) return;
-    _checkedDecoderFor = item.resumeKey;
+    final plain = now?.plain;
+    if (now == null || plain == null || now.codec == plain.codec || _checkedDecoderFor == item.resumeKey) return;
+    final codec = switch (now.codec) { 'AV1' => VideoCodec.av1, 'VP9' => VideoCodec.vp9, _ => null };
+    if (codec == null || HostOs.isWindows || !_settings.hardwareDecoding) return;
+    if (!(_session?.videoShown ?? false)) return;
     String hw;
     try {
       final debug = debugHwdecCurrent;
@@ -397,13 +429,16 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
     } catch (_) {
       return;
     }
-    if (hw.isNotEmpty && hw != 'no') return;
-    debugPrint('[DataSaver] AV1 decodes on the CPU here: back to ${now.plain!.codec}, no AV1 on this system build');
-    hardware = hardware.withoutAv1();
+    if (hw.isEmpty || !(_session?.videoShown ?? false)) return; // not known yet: asked again on the next tick
+    _checkedDecoderFor = item.resumeKey;
+    if (hw != 'no') return;
+    debugPrint('[DataSaver] ${now.codec} decodes on the CPU here: back to ${plain.codec}, no ${now.codec} on this '
+        'system build');
+    hardware = hardware.without(codec);
     final build = DeviceProfile.systemBuild;
     if (build.isNotEmpty) _storage.write(AppConstants.kHardwareDecoders, {'build': build, ...hardware.toJson()});
     _update();
-    final list = [for (final q in item.qualities) q.codec == 'AV1' ? q.usual : q];
+    final list = [for (final q in item.qualities) q.codec == now.codec ? q.usual : q];
     final i = item.qualities.indexOf(now);
     final rebuilt = VideoItem(
       uri: '',

@@ -48,6 +48,11 @@ class MainActivity : AudioServiceFragmentActivity() {
         private val io = Executors.newFixedThreadPool(3)
         private var ytDlp: YtDlpBridge? = null
         private var ytDlpEngine: FlutterEngine? = null
+
+        // The data saver's network callback feeds the Dart side's one subscription to its events, which lives as
+        // long as the engine: a bridge made again for a new activity would never be listened to.
+        private var dataSaver: DataSaverBridge? = null
+        private var dataSaverEngine: FlutterEngine? = null
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -137,7 +142,6 @@ class MainActivity : AudioServiceFragmentActivity() {
     // ---------------------------------------------------- picture-in-picture
 
     private var videoChannel: MethodChannel? = null
-    private var dataSaver: DataSaverBridge? = null
 
     /** Enter PiP when the user leaves the app (set while a video plays). */
     private var pipAutoEnter = false
@@ -331,6 +335,16 @@ class MainActivity : AudioServiceFragmentActivity() {
         videoChannel?.invokeMethod("pipChanged", isInPictureInPictureMode)
     }
 
+    /**
+     * The screen came back on with the PiP window showing. Flutter hears nothing of it (a PiP activity is
+     * started again but never resumed), so the player is told: its picture, turned off while nobody saw it,
+     * comes back.
+     */
+    override fun onStart() {
+        super.onStart()
+        if (isInPictureInPictureMode) videoChannel?.invokeMethod("pipShown", null)
+    }
+
     /** A share/bubble intent waiting for Dart to ask for it (cold start). */
     private var pendingIntent: Map<String, Any?>? = null
 
@@ -375,8 +389,11 @@ class MainActivity : AudioServiceFragmentActivity() {
         // Incognito browser tabs' own WebView profile.
         IncognitoBridge(flutterEngine)
         // Data saver: metered network (and its changes), hardware video decoders.
-        dataSaver?.dispose()
-        dataSaver = DataSaverBridge(applicationContext, messenger)
+        if (dataSaverEngine !== flutterEngine) {
+            dataSaver?.dispose()
+            dataSaver = DataSaverBridge(applicationContext, messenger)
+            dataSaverEngine = flutterEngine
+        }
 
         // Links shared to Toomu ("Download with Toomu") and bubble taps.
         pendingIntent = payloadOf(intent)
@@ -1017,7 +1034,6 @@ class MainActivity : AudioServiceFragmentActivity() {
     override fun onDestroy() {
         window.decorView.viewTreeObserver.let { if (it.isAlive) it.removeOnPreDrawListener(atOnce) }
         VideoMediaBridge.listener = null
-        dataSaver?.dispose()
         if (followingPhone) contentResolver.unregisterContentObserver(autoRotateSetting)
         releaseLock()
         stopService(Intent(this, VideoBackgroundService::class.java))

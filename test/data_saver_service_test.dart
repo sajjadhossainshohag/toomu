@@ -277,6 +277,73 @@ void main() {
     expect(switched, isEmpty);
   });
 
+  test('AV1 is not given up while its decoder is still starting (no answer yet)', () async {
+    final (saver, session) = await start(mode: 'always');
+    final item = video([a1080, a720, h480], a720);
+    session.items.add(item);
+    saver.debugHwdecCurrent = () async => '';
+    await saver.checkDecoder(item);
+    expect(switched, isEmpty);
+    expect(YoutubeStream.saverCodecs, contains(VideoCodec.av1));
+    saver.debugHwdecCurrent = () async => 'mediacodec-copy';
+    await saver.checkDecoder(item);
+    expect(switched, isEmpty);
+    expect(YoutubeStream.saverCodecs, contains(VideoCodec.av1));
+  });
+
+  test('AV1 is not judged while the picture is off', () async {
+    final (saver, session) = await start(mode: 'always');
+    final item = video([a1080, a720, h480], a720);
+    session
+      ..items.add(item)
+      ..debugVideoTrack = (_) {}
+      ..setVideoEnabled(false);
+    saver.debugHwdecCurrent = () async => 'no'; // nothing decodes: the video track is off
+    await saver.checkDecoder(item);
+    expect(switched, isEmpty);
+    expect(YoutubeStream.saverCodecs, contains(VideoCodec.av1));
+
+    session.setVideoEnabled(true);
+    await saver.checkDecoder(item);
+    expect(switched.single.currentQuality!.codec, 'H.264', reason: 'judged once the picture is on');
+  });
+
+  test('VP9 that mpv decodes on the CPU goes back to H.264 and is not picked again', () async {
+    final (saver, session) = await start(mode: 'always', decoders: {'av1': false, 'vp9': true, 'avc': true});
+    final v720 = quality(720, 'VP9', 1200000, plain: h720);
+    final item = video([h1080, v720, h480], v720);
+    session.items.add(item);
+    saver.debugHwdecCurrent = () async => 'no';
+    await saver.checkDecoder(item);
+    expect(switched.single.currentQuality, h720);
+    expect(YoutubeStream.saverCodecs, [VideoCodec.h264]);
+  });
+
+  test('a quality switch waits while the video loads or the person seeks', () async {
+    final (saver, session) = await start(mode: 'always');
+    session.items.add(video([a1080, a720, a480], a1080));
+    var busy = true;
+    saver.debugBusy = () => busy;
+    saver.playerView(const Size(392.7, 220.9), 2.75);
+    await wait(300);
+    expect(switched, isEmpty, reason: 'its position is not known yet');
+    busy = false;
+    await wait(300);
+    expect(switched.single.currentQuality, a720);
+  });
+
+  test('the picture comes back when the screen turns on with the PiP window showing', () async {
+    final (saver, session) = await start(mode: 'always');
+    final sent = <bool>[];
+    session
+      ..items.add(video([h1080, h720], h1080))
+      ..debugVideoTrack = sent.add;
+    DataSaverService.hiddenInPip();
+    DataSaverService.shown(); // Android starts the PiP activity again; Flutter's lifecycle says nothing
+    expect(sent, [false, true]);
+    expect(saver.videoOffBySaver, isFalse);
+  });
+
   test('streamed bytes are metered per network and video, and kept', () async {
     final (saver, session) = await start();
     session.items.add(video([h1080], h1080));

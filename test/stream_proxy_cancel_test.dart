@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:toomu/app/services/stream_proxy.dart';
@@ -71,6 +72,9 @@ void main() {
   tearDown(() async {
     proxy.onClose();
     await yt.server.close(force: true);
+    StreamProxy.firstPiece = 1 << 20;
+    StreamProxy.maxPiece = 8 << 20;
+    StreamProxy.flushEvery = 256 << 10;
   });
 
   // What may still be on its way when the player hangs up: a chunk or two in the sockets, never a flush's worth.
@@ -173,4 +177,83 @@ void main() {
     expect(await read(local), 100000);
     expect(counted, {'abc': 100000}, reason: 'a download is not playback');
   }, timeout: const Timeout(Duration(seconds: 20)));
+
+  test('downloading a video that was just streamed is not counted as streaming', () async {
+    final counted = <String?, int>{};
+    proxy.meter = (id, fromYouTube, served) => counted[id] = (counted[id] ?? 0) + fromYouTube;
+    Future<int> read(String local) async {
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse(local));
+      req.headers.set('range', 'bytes=0-99999');
+      final n = await (await req.close()).fold<int>(0, (a, d) => a + d.length);
+      client.close(force: true);
+      return n;
+    }
+
+    expect(await read(proxy.wrap(yt.url, videoId: 'abc')), 100000);
+    // The same file, now downloaded (yt-dlp's info JSON for it routed through the proxy).
+    final routed = proxy.routeInfoJson('{"id": "abc", "formats": [{"protocol": "https", "url": "${yt.url}"}]}');
+    final local = RegExp(r'http://127\.0\.0\.1:\d+/yt/[^"]+').firstMatch(routed)![0]!;
+    expect(await read(local), 100000);
+    expect(counted, {'abc': 100000}, reason: 'only what the player streamed');
+  }, timeout: const Timeout(Duration(seconds: 20)));
+
+  test('a player hanging up does not cut off another stream sharing its connection to YouTube', () async {
+    // Every flush ends a piece: a player whose buffer is full keeps the proxy waiting with the piece fully read
+    // and its keep-alive connection back in the pool, free for the next request.
+    StreamProxy.firstPiece = StreamProxy.maxPiece = StreamProxy.flushEvery = 64 << 10;
+    final pieces = <String, int>{};
+    var cutOff = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((req) async {
+      final kind = req.uri.queryParameters['itag']!;
+      pieces[kind] = (pieces[kind] ?? 0) + 1;
+      final m = RegExp(r'^(\d+)-(\d+)$').firstMatch(req.uri.queryParameters['range']!)!;
+      final from = int.parse(m[1]!), to = int.parse(m[2]!);
+      final res = req.response..contentLength = to - from + 1;
+      try {
+        if (kind == '140') {
+          // The other stream's piece comes slowly: the hang-up happens while it is on its way.
+          for (var pos = from; pos <= to; pos += 8 << 10) {
+            res.add(List.filled(math.min(8 << 10, to - pos + 1), 1));
+            await res.flush();
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+        } else {
+          res.add(List.filled(to - from + 1, 2));
+        }
+        await res.close();
+      } catch (_) {
+        cutOff++;
+      }
+    });
+    String url(String itag, int length) =>
+        'http://127.0.0.1:${server.port}/videoplayback?itag=$itag&clen=$length';
+
+    // Player A asks for a long file and stops reading: its buffer is full.
+    final a = await Socket.connect(InternetAddress.loopbackIPv4, Uri.parse(proxy.wrap(url('137', 256 << 20))).port);
+    a.write('GET ${Uri.parse(proxy.wrap(url('137', 256 << 20))).path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n');
+    await a.flush();
+    final aSub = a.listen((_) {})..pause();
+    var seen = -1;
+    while (seen != pieces['137']) {
+      seen = pieces['137'] ?? 0;
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+
+    // Player B's stream starts on the connection A's last piece left in the pool; A hangs up meanwhile.
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    final bReq = await client.getUrl(Uri.parse(proxy.wrap(url('140', 128 << 10))));
+    final bRes = await bReq.close();
+    final bBody = bRes.fold<int>(0, (n, d) => n + d.length);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await aSub.cancel();
+    a.destroy();
+
+    expect(await bBody.timeout(const Duration(seconds: 10)), 128 << 10);
+    expect(cutOff, 0, reason: "the other stream's piece was not cut off");
+    expect(pieces['140'], 2, reason: 'each of its two pieces asked for once');
+  }, timeout: const Timeout(Duration(seconds: 30)));
 }

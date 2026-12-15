@@ -345,7 +345,8 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Back in sight (PiP after the screen comes on is visible but only "inactive").
+    // Back in sight, or going into PiP ("inactive": visible). The screen coming back on with the PiP window showing
+    // reports nothing here: Android's onStart sends 'pipShown' for that.
     if (state == AppLifecycleState.resumed || (state == AppLifecycleState.inactive && inPip.value)) {
       _session.setVideoEnabled(true);
       DataSaverService.shown();
@@ -428,6 +429,10 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
             showControls();
           }
         }
+      case 'pipShown':
+        // The screen came back on with the PiP window showing (no lifecycle change reaches Flutter): the picture
+        // the data saver turned off while the screen was off comes back.
+        if (inPip.value) DataSaverService.shown();
       case 'action':
         final action = call.arguments as String;
         if (action.startsWith('seek:')) {

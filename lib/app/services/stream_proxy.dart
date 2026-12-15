@@ -88,8 +88,10 @@ class StreamProxy extends GetxService {
 
   /// The first piece is small so the player starts quickly; later pieces
   /// double up to the largest size YouTube serves in one go (~10 MB).
-  static const _firstPiece = 1 << 20;
-  static const _maxPiece = 8 << 20;
+  @visibleForTesting
+  static int firstPiece = 1 << 20;
+  @visibleForTesting
+  static int maxPiece = 8 << 20;
 
   /// A piece that sends nothing for this long is asked for again (tests
   /// make it short).
@@ -98,7 +100,9 @@ class StreamProxy extends GetxService {
   /// Wait before asking again after failure n is n times this.
   @visibleForTesting
   static Duration retryStep = const Duration(milliseconds: 300);
-  static const _flushEvery = 256 << 10;
+  /// Bytes passed on to the player between waits for it to take them.
+  @visibleForTesting
+  static int flushEvery = 256 << 10;
   static const _maxFailures = 6;
 
   /// How long a request at the end of a fast link's free minute waits for
@@ -159,17 +163,26 @@ class StreamProxy extends GetxService {
     if (length == null || length <= 0 || itag == null || q.containsKey('range')) return url;
 
     final owner = videoId ?? q['id'] ?? 'video';
-    final key = '${owner.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '')}-$itag-$length';
+    // Downloads get their own entry: the data meter counts what players stream, never a download of the same file.
+    final key = '${owner.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '')}-$itag-$length${player ? '' : '-dl'}';
     final file = _files.putIfAbsent(
       key,
-      () => _File(url: url, headers: headers, length: length, itag: itag, mime: q['mime'], videoId: videoId, partial: partial),
+      () => _File(
+        url: url,
+        headers: headers,
+        length: length,
+        itag: itag,
+        mime: q['mime'],
+        videoId: videoId,
+        partial: partial,
+        player: player,
+      ),
     );
     // A newer link replaces the stored one (links expire after hours, or
     // when the phone's IP changes), but a fresh full link is kept over a
     // fast link that only serves the first minute.
     if (file.url != url && (!partial || file.partial || file.stale)) file.relink(url, headers, partial: partial);
     file.lastUsed = DateTime.now();
-    if (player) file.player = true;
     if (file.partial && videoId != null) {
       final full = _full[videoId];
       // Look the video up right away: yt-dlp's links should be ready by
@@ -268,16 +281,10 @@ class StreamProxy extends GetxService {
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;
     Socket? body;
-    var gone = false;
     // The player hung up (a seek, the next video, the player closed): what is still coming from YouTube for it
     // is cancelled at once. An HttpResponse only notices that on its next write, after a piece's worth (up to
     // 8 MB) was read on into a dead connection, so the body goes over the bare socket, whose closing is seen.
-    final hangUp = Completer<void>();
-    void hungUp() {
-      gone = true;
-      if (!hangUp.isCompleted) hangUp.complete();
-    }
-
+    final player = _Player();
     try {
       final seg = req.uri.pathSegments;
       final f = seg.length == 2 && seg[0] == 'yt' ? _files[seg[1]] : null;
@@ -303,12 +310,12 @@ class StreamProxy extends GetxService {
       if (req.method == 'HEAD') return;
       res.persistentConnection = false; // the socket is closed after the body
       final socket = body = await res.detachSocket(); // sends the headers
-      socket.listen((_) {}, onDone: hungUp, onError: (Object _) => hungUp(), cancelOnError: true);
-      socket.done.then<void>((_) {}, onError: (Object _) => hungUp());
-      await _pump(f, start, end, socket, () => gone, hangUp.future);
-      if (!gone) await socket.flush();
+      socket.listen((_) {}, onDone: player.hangUp, onError: (Object _) => player.hangUp(), cancelOnError: true);
+      socket.done.then<void>((_) {}, onError: (Object _) => player.hangUp());
+      await _pump(f, start, end, socket, player);
+      if (!player.gone) await socket.flush();
     } catch (e) {
-      if (!gone) debugPrint('[Proxy] ${req.uri.path}: $e');
+      if (!player.gone) debugPrint('[Proxy] ${req.uri.path}: $e');
     } finally {
       final socket = body;
       if (socket == null) {
@@ -340,33 +347,33 @@ class StreamProxy extends GetxService {
   }
 
   /// Bytes [start]..[end] of [f] into [out], piece by piece.
-  Future<void> _pump(_File f, int start, int end, IOSink out, bool Function() gone, Future<void> hangUp) async {
+  Future<void> _pump(_File f, int start, int end, IOSink out, _Player player) async {
     var pos = start;
-    var size = _firstPiece;
+    var size = firstPiece;
     var failures = 0;
-    while (pos <= end && !gone()) {
+    while (pos <= end && !player.gone) {
       final last = math.min(end, pos + size - 1);
-      final piece = await _copyPiece(f, pos, last, out, hangUp);
+      final piece = await _copyPiece(f, pos, last, out, player);
       if (piece.clientGone) return;
       pos += piece.got;
       if (piece.got > 0) failures = 0;
       if (pos > last) {
-        size = math.min(size * 2, _maxPiece);
+        size = math.min(size * 2, maxPiece);
         continue;
       }
       final status = piece.status;
       if (f.partial && (status == 403 || status == 401 || status == 410)) {
         // A big piece may straddle the end of the free minute: take what's
         // left of it in small pieces first.
-        if (size > _firstPiece) {
-          size = _firstPiece;
+        if (size > firstPiece) {
+          size = firstPiece;
           continue;
         }
         // The fast link's free minute is over: wait for yt-dlp's links.
         debugPrint('[Proxy] ${f.videoId} itag ${f.itag}: fast link ends at '
             '${(pos / 1048576).toStringAsFixed(1)} MB; waiting for full links');
         if (f.videoId != null) _lookUp(f.videoId!);
-        await Future.any([f.whenFull(), hangUp]).timeout(_upgradeWait);
+        await Future.any([f.whenFull(), player.hungUp]).timeout(_upgradeWait);
         continue;
       }
       if (++failures > _maxFailures) {
@@ -378,18 +385,14 @@ class StreamProxy extends GetxService {
 
   /// One piece (bytes [from]..[to]) from YouTube, copied into [out] as it
   /// arrives.
-  Future<_Piece> _copyPiece(_File f, int from, int to, IOSink out, Future<void> hangUp) async {
+  Future<_Piece> _copyPiece(_File f, int from, int to, IOSink out, _Player player) async {
     final HttpClientResponse res;
     HttpClientRequest? req;
-    var hungUp = false;
-    unawaited(hangUp.then((_) {
-      hungUp = true;
-      req?.abort(); // still waiting for YouTube's answer: never read it
-    }));
+    player.onHangUp = () => req?.abort(); // still waiting for YouTube's answer: never read it
     try {
       final url = Uri.parse('${f.url}&range=$from-$to');
       req = await _clientFor(url).getUrl(url);
-      if (hungUp) {
+      if (player.gone) {
         req.abort();
         return const _Piece(0, clientGone: true);
       }
@@ -399,15 +402,18 @@ class StreamProxy extends GetxService {
       });
       res = await req.close().timeout(stallLimit);
     } catch (e) {
-      return hungUp ? const _Piece(0, clientGone: true) : _Piece(0, error: e);
+      req?.abort(); // timed out: an answer coming later is not read either
+      return player.gone ? const _Piece(0, clientGone: true) : _Piece(0, error: e);
+    } finally {
+      player.onHangUp = null;
     }
-    if (hungUp) {
-      _drop(res);
+    if (player.gone) {
+      _discard(res);
       return const _Piece(0, clientGone: true);
     }
     if (res.statusCode != HttpStatus.ok && res.statusCode != HttpStatus.partialContent) {
       // Don't read the error page; drop the connection.
-      _drop(res);
+      _discard(res);
       return _Piece(0, status: res.statusCode);
     }
     // Exactly the bytes asked for, or nothing: a server that ignored the
@@ -415,7 +421,7 @@ class StreamProxy extends GetxService {
     // or download.
     final expected = to - from + 1;
     if (res.contentLength >= 0 && res.contentLength != expected) {
-      _drop(res);
+      _discard(res);
       return _Piece(0, error: 'got ${res.contentLength} bytes for a $expected-byte piece');
     }
     final meter = f.player ? this.meter : null;
@@ -423,15 +429,16 @@ class StreamProxy extends GetxService {
       res,
       out,
       limit: expected,
-      hangUp: hangUp,
+      player: player,
       count: meter == null ? null : (fromYouTube, served) => meter(f.videoId, fromYouTube, served),
     );
   }
 
-  /// Closes [res]'s connection: cancelling its stream alone leaves it open, and the phone's network buffers
-  /// keep filling with bytes nobody will watch.
-  static void _drop(HttpClientResponse res) {
-    res.detachSocket().then((s) => s.destroy(), onError: (Object _) {});
+  /// Leaves [res] unread. Dart's HttpClient closes the connection of an answer cancelled before its end (the
+  /// phone's network buffers would otherwise keep filling with bytes nobody watches); a finished one has gone
+  /// back to the pool, maybe to another stream already, and must not be closed from here.
+  static void _discard(HttpClientResponse res) {
+    unawaited(res.listen(null).cancel());
   }
 
   /// Copies [from] into [to], reading from YouTube only as fast as the
@@ -441,7 +448,7 @@ class StreamProxy extends GetxService {
     HttpClientResponse from,
     IOSink to, {
     required int limit,
-    required Future<void> hangUp,
+    required _Player player,
     void Function(int fromYouTube, int served)? count,
   }) {
     final done = Completer<_Piece>();
@@ -453,13 +460,14 @@ class StreamProxy extends GetxService {
     late final Timer stall;
     void finish({Object? error, bool clientGone = false}) {
       stall.cancel();
+      player.onHangUp = null;
       if (!done.isCompleted) done.complete(_Piece(got, error: error, clientGone: clientGone));
     }
 
-    // Stops reading before the piece's end: the connection is closed too (see _drop).
+    // Stops reading before the piece's end (see _discard: the connection is closed only if unfinished).
     void stop({Object? error, bool clientGone = false}) {
       if (done.isCompleted) return;
-      sub.cancel().whenComplete(() => _drop(from));
+      unawaited(sub.cancel());
       finish(error: error, clientGone: clientGone);
     }
 
@@ -469,7 +477,7 @@ class StreamProxy extends GetxService {
       stop(error: 'no data for ${stallLimit.inMilliseconds} ms');
     });
 
-    unawaited(hangUp.then((_) => stop(clientGone: true)));
+    player.onHangUp = () => stop(clientGone: true); // only ever called later, from the player's socket
     sub = from.listen(
       (data) {
         if (got + data.length > limit) {
@@ -490,7 +498,7 @@ class StreamProxy extends GetxService {
         count?.call(data.length, data.length);
         // Waiting for the player after every network packet halved throughput (measured).
         unflushed += data.length;
-        if (unflushed < _flushEvery) return;
+        if (unflushed < flushEvery) return;
         unflushed = 0;
         flushing = true;
         sub.pause();
@@ -529,6 +537,7 @@ class _File {
     required this.length,
     required this.itag,
     required this.partial,
+    required this.player,
     this.mime,
     this.videoId,
   });
@@ -543,8 +552,8 @@ class _File {
   final String? mime;
   final String? videoId;
 
-  /// A player asked for it (not only a download): counted by the data meter.
-  bool player = false;
+  /// For players (not downloads): counted by the data meter.
+  final bool player;
   DateTime lastUsed = DateTime.now();
   Completer<void>? _waiting;
 
@@ -575,6 +584,27 @@ class _File {
 
   /// Completes once full links are in.
   Future<void> whenFull() => partial ? (_waiting ??= Completer<void>()).future : Future.value();
+}
+
+/// One player request being served: whether the player hung up, and what to cancel at once when it does (the
+/// piece in progress sets it, one at a time, so nothing piles up over a long video's many pieces).
+class _Player {
+  bool gone = false;
+  final _hungUp = Completer<void>();
+
+  /// Completes when the player hangs up.
+  Future<void> get hungUp => _hungUp.future;
+
+  void Function()? onHangUp;
+
+  void hangUp() {
+    if (gone) return;
+    gone = true;
+    _hungUp.complete();
+    final cancel = onHangUp;
+    onHangUp = null;
+    cancel?.call();
+  }
 }
 
 class _Piece {

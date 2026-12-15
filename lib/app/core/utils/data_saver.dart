@@ -43,7 +43,9 @@ class HardwareDecoders {
   final bool vp9;
   final bool h264;
 
-  HardwareDecoders withoutAv1() => HardwareDecoders(av1: false, vp9: vp9, h264: h264);
+  /// The same, with [codec] found not to decode in hardware after all.
+  HardwareDecoders without(VideoCodec codec) =>
+      HardwareDecoders(av1: av1 && codec != VideoCodec.av1, vp9: vp9 && codec != VideoCodec.vp9, h264: h264);
 
   Map<String, Object> toJson() => {'av1': av1, 'vp9': vp9, 'avc': h264};
 
