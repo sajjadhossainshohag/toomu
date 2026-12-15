@@ -53,6 +53,8 @@ dependencies:
   xml: ^6.6.1
   just_audio_media_kit: ^2.1.0
   local_auth: ^3.0.2
+  # Already in the app through media_kit_video; Jora Speaker keeps the screen on while a room plays.
+  wakelock_plus: ^1.7.0
 
 dev_dependencies:
   flutter_test:

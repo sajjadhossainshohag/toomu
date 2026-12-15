@@ -99,6 +99,77 @@ void main() {
     expect(found.single.title, 'Cartoon');
   });
 
+  test('Jora Speaker rooms are listed apart from watch-together rooms', () async {
+    final watch = RoomHost('Movie phone');
+    final speaker = RoomHost('Party phone', kind: RoomKind.speaker);
+    final ports = [await watch.start(port: 0), await speaker.start(port: 0)];
+    addTearDown(watch.stop);
+    addTearDown(speaker.stop);
+    final videos = await RoomFinder.scan(hosts: ['127.0.0.1'], ports: ports, kind: RoomKind.watch);
+    final songs = await RoomFinder.scan(hosts: ['127.0.0.1'], ports: ports, kind: RoomKind.speaker);
+    expect(videos.single.name, 'Movie phone');
+    expect(songs.single.name, 'Party phone');
+    expect(songs.single.kind, RoomKind.speaker);
+  });
+
+  test('a phone looking for a video room is turned away by a speaker room', () async {
+    final speaker = RoomHost('Party phone', kind: RoomKind.speaker);
+    final port = await speaker.start(port: 0);
+    addTearDown(speaker.stop);
+    final guest = await RoomGuest.join('127.0.0.1', port, name: 'Movie fan');
+    await guest.ended.timeout(const Duration(seconds: 5));
+    expect(speaker.members.value, isEmpty);
+  });
+
+  test('the host can tell one friend something the others do not get, and hear back from it', () async {
+    final host = RoomHost('Host', kind: RoomKind.speaker);
+    final port = await host.start(port: 0);
+    addTearDown(host.stop);
+    final a = await RoomGuest.join('127.0.0.1', port, name: 'A', kind: RoomKind.speaker);
+    final b = await RoomGuest.join('127.0.0.1', port, name: 'B', kind: RoomKind.speaker);
+    addTearDown(a.leave);
+    addTearDown(b.leave);
+    while (host.members.value.length < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    final idOfB = host.members.value.firstWhere((m) => m.name == 'B').id;
+    final toB = next(b.messages);
+    var aHeard = false;
+    final sub = a.messages.listen((_) => aHeard = true);
+    addTearDown(sub.cancel);
+    host.send({'t': 'channel', 'ch': 'right'}, to: idOfB);
+    expect((await toB)['ch'], 'right');
+    expect(aHeard, isFalse);
+
+    final fromB = next(host.messages);
+    b.send({'t': 'report', 'err': 12});
+    final m = await fromB;
+    expect(m.from, idOfB);
+    expect(m.message['err'], 12);
+  });
+
+  test("a friend's clock is ready after a few quick pings, and close to the host's", () async {
+    final (host, guest) = await room();
+    await guest.clockReady.timeout(const Duration(seconds: 2));
+    // The same machine: the host's clock and the friend's are the same clock.
+    expect((guest.hostNow() - RoomClock.now()).abs(), lessThan(5));
+    expect(host.port, isNotNull);
+  });
+
+  test("the host's song streams to friends as audio", () async {
+    final dir = await Directory.systemTemp.createTemp('toomu_speaker_');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/Song.mp3')..writeAsBytesSync(List.filled(64, 1));
+    final (host, guest) = await room();
+    final loads = next(guest.loads);
+    host.load(const WatchMedia.file('', 'Song'), filePath: file.path);
+    final client = HttpClient();
+    addTearDown(client.close);
+    final res = await (await client.getUrl(Uri.parse(guest.fileUrl(await loads)))).close();
+    await res.drain<void>();
+    expect(res.headers.contentType?.mimeType, 'audio/mpeg');
+  });
+
   group('sync rules', () {
     test('a guest far from the host jumps to it; a small difference is left alone', () {
       expect(SyncRules.correction(const Duration(seconds: 10), const Duration(seconds: 13)), const Duration(seconds: 13));

@@ -18,6 +18,72 @@ abstract class WatchTogether {
   static const mediaPath = '/toomu/media/';
 }
 
+/// What a room is for: watching a video together, or Jora Speaker (phones playing one song as one sound system).
+/// The finder lists each kind on its own screen, and a guest of one kind is turned away by a room of the other.
+/// Rooms from before kinds existed say nothing and are [watch] rooms.
+enum RoomKind {
+  watch,
+  speaker;
+
+  static RoomKind parse(Object? name) => values.firstWhere((k) => k.name == name, orElse: () => watch);
+}
+
+/// The clock rooms keep time with (ms since epoch): the wall clock read once, then moved on by a monotonic
+/// stopwatch, so a phone setting its clock (network time) mid-room doesn't make everyone jump.
+abstract class RoomClock {
+  static final int _base = DateTime.now().millisecondsSinceEpoch;
+  static final Stopwatch _watch = Stopwatch()..start();
+
+  static int now() => _base + _watch.elapsedMilliseconds;
+}
+
+/// The host's clock minus this phone's, from pings. Each ping's answer is taken to have left the host halfway
+/// through its round trip, so the quickest recent round trip (least time waiting on the Wi-Fi) is the truest;
+/// only the last [window] pings count, so the two clocks drifting apart over an hour is followed.
+class ClockSync {
+  ClockSync({this.window = 20});
+
+  final int window;
+  final _samples = <({int roundTrip, int offset})>[];
+
+  void add({required int sent, required int hostTime, required int received}) {
+    if (received < sent) return;
+    _samples.add((roundTrip: received - sent, offset: SyncRules.clockOffset(sent: sent, hostTime: hostTime, received: received)));
+    if (_samples.length > window) _samples.removeAt(0);
+  }
+
+  ({int roundTrip, int offset})? get _best {
+    ({int roundTrip, int offset})? best;
+    for (final s in _samples) {
+      if (best == null || s.roundTrip <= best.roundTrip) best = s;
+    }
+    return best;
+  }
+
+  /// Host clock minus this phone's clock (0 until a ping came back).
+  int get offset => _best?.offset ?? 0;
+
+  /// The quickest recent round trip, in ms (null before any).
+  int? get roundTrip => _best?.roundTrip;
+
+  int get count => _samples.length;
+}
+
+/// A guest in a room, as the host knows it: [id] is the host's own number for its link.
+@immutable
+class RoomMember {
+  const RoomMember(this.id, this.name);
+
+  final int id;
+  final String name;
+
+  @override
+  bool operator ==(Object other) => other is RoomMember && other.id == id && other.name == name;
+
+  @override
+  int get hashCode => Object.hash(id, name);
+}
+
 /// What the room watches: a YouTube video (each phone streams it from YouTube) or a file on the host, which
 /// guests stream from it.
 @immutable
@@ -113,17 +179,23 @@ abstract class SyncRules {
 /// The host's side: the room's server. Serves `GET /toomu/room` (who and what, for [RoomFinder]), the sync
 /// WebSocket, and the host's file for guests to stream (with ranges, so they can seek).
 class RoomHost {
-  RoomHost(this.name);
+  RoomHost(this.name, {this.kind = RoomKind.watch});
 
   /// The host phone's name, shown to guests.
   final String name;
+  final RoomKind kind;
 
   HttpServer? _server;
   // Every link, named once its hello arrives: closing the server doesn't close WebSockets it handed over.
   final _sockets = <WebSocket>{};
-  final _guests = <WebSocket, String>{};
+  final _guests = <WebSocket, RoomMember>{};
+  var _nextId = 1;
   final _commands = StreamController<({bool? playing, Duration? position})>.broadcast();
+  final _messages = StreamController<({int from, Map message})>.broadcast();
   final guestNames = ValueNotifier<List<String>>(const []);
+
+  /// Who is in the room, in the order they joined.
+  final members = ValueNotifier<List<RoomMember>>(const []);
   WatchMedia? _media;
   String? _file;
   PlayState? _state;
@@ -133,7 +205,10 @@ class RoomHost {
   /// A guest asked to play, pause or seek: the host's player does it (and [sendState] tells everyone).
   Stream<({bool? playing, Duration? position})> get commands => _commands.stream;
 
-  static int _now() => DateTime.now().millisecondsSinceEpoch;
+  /// Messages of the room's own kind from a guest (a type this class doesn't handle itself), with who sent it.
+  Stream<({int from, Map message})> get messages => _messages.stream;
+
+  static int _now() => RoomClock.now();
 
   /// Starts on the first free port of [WatchTogether.ports] (or [port], for tests).
   Future<int> start({int? port}) async {
@@ -169,6 +244,15 @@ class RoomHost {
     _broadcast({'t': 'state', ...state.toJson()});
   }
 
+  /// A message of the room's own kind to every guest, or only to the guest numbered [to].
+  void send(Map<String, Object?> message, {int? to}) {
+    if (to == null) return _broadcast(message);
+    final text = jsonEncode(message);
+    for (final e in _guests.entries.toList()) {
+      if (e.value.id == to) _send(e.key, text);
+    }
+  }
+
   Future<void> stop() async {
     _broadcast({'t': 'end'});
     for (final g in _sockets.toList()) {
@@ -177,9 +261,11 @@ class RoomHost {
     _sockets.clear();
     _guests.clear();
     guestNames.value = const [];
+    members.value = const [];
     await _server?.close(force: true);
     _server = null;
     await _commands.close();
+    await _messages.close();
   }
 
   void _broadcast(Map<String, Object?> message) {
@@ -201,7 +287,8 @@ class RoomHost {
     try {
       if (path == WatchTogether.roomPath) {
         req.response.headers.contentType = ContentType.json;
-        req.response.write(jsonEncode({'app': 'toomu', 'name': name, 'title': _media?.title, 'guests': _guests.length}));
+        req.response.write(jsonEncode(
+            {'app': 'toomu', 'kind': kind.name, 'name': name, 'title': _media?.title, 'guests': _guests.length}));
         await req.response.close();
       } else if (path == WatchTogether.syncPath && WebSocketTransformer.isUpgradeRequest(req)) {
         _join(await WebSocketTransformer.upgrade(req));
@@ -228,7 +315,14 @@ class RoomHost {
         if (m == null) return;
         switch (m['t']) {
           case 'hello':
-            _guests[ws] = (m['name'] as String?)?.trim().isNotEmpty == true ? m['name'] as String : 'A friend';
+            // A guest looking for the other kind of room (older apps don't say: they watch).
+            if (RoomKind.parse(m['kind']) != kind) {
+              _send(ws, jsonEncode({'t': 'end'}));
+              unawaited(ws.close().catchError((_) {}));
+              return;
+            }
+            final guest = (m['name'] as String?)?.trim().isNotEmpty == true ? m['name'] as String : 'A friend';
+            _guests[ws] = RoomMember(_guests[ws]?.id ?? _nextId++, guest);
             _names();
             _send(ws, jsonEncode({'t': 'welcome', 'host': name}));
             if (_media != null) _send(ws, jsonEncode({'t': 'load', 'media': _media!.toJson()}));
@@ -243,6 +337,9 @@ class RoomHost {
                 position: pos is num ? Duration(milliseconds: pos.toInt()) : null,
               ));
             }
+          default:
+            final from = _guests[ws];
+            if (from != null && !_messages.isClosed) _messages.add((from: from.id, message: m));
         }
       },
       onDone: () {
@@ -256,7 +353,8 @@ class RoomHost {
   }
 
   void _names() {
-    guestNames.value = List.unmodifiable(_guests.values);
+    members.value = List.unmodifiable(_guests.values);
+    guestNames.value = List.unmodifiable(_guests.values.map((g) => g.name));
     _broadcast({'t': 'guests', 'names': guestNames.value});
   }
 
@@ -306,6 +404,11 @@ class RoomHost {
       'webm' => ContentType('video', 'webm'),
       'mov' => ContentType('video', 'quicktime'),
       'avi' => ContentType('video', 'x-msvideo'),
+      'mp3' => ContentType('audio', 'mpeg'),
+      'm4a' || 'aac' => ContentType('audio', 'mp4'),
+      'flac' => ContentType('audio', 'flac'),
+      'ogg' || 'oga' || 'opus' => ContentType('audio', 'ogg'),
+      'wav' => ContentType('audio', 'wav'),
       _ => ContentType.binary,
     };
   }
@@ -323,8 +426,12 @@ class RoomGuest {
   final guestNames = ValueNotifier<List<String>>(const []);
   final _media = StreamController<WatchMedia>.broadcast();
   final _states = StreamController<PlayState>.broadcast();
+  final _messages = StreamController<Map>.broadcast();
   final _ended = Completer<void>();
-  int _offset = 0, _bestRoundTrip = 1 << 30;
+  final _clockReady = Completer<void>();
+
+  /// The host's clock, worked out from pings.
+  final clock = ClockSync();
   Timer? _pings;
   WatchMedia? media;
   PlayState? state;
@@ -343,8 +450,14 @@ class RoomGuest {
   /// Completes when the host ends the room or the link is lost.
   Future<void> get ended => _ended.future;
 
-  /// The host's clock now (this phone's clock corrected by the best ping's offset).
-  int hostNow() => DateTime.now().millisecondsSinceEpoch + _offset;
+  /// Messages of the room's own kind from the host (types this class doesn't handle itself).
+  Stream<Map> get messages => _messages.stream;
+
+  /// Completes once a few pings came back, so [hostNow] can be trusted.
+  Future<void> get clockReady => _clockReady.future;
+
+  /// The host's clock now (this phone's clock corrected by the best recent ping's offset).
+  int hostNow() => RoomClock.now() + clock.offset;
 
   /// Where the host's video is now.
   Duration? get hostPosition => state?.positionAt(hostNow());
@@ -352,18 +465,33 @@ class RoomGuest {
   /// The link a guest's player opens for [m] (files stream from the host).
   String fileUrl(WatchMedia m) => 'http://$address:$port${m.path}';
 
-  static Future<RoomGuest> join(String address, int port, {required String name}) async {
+  /// Joins the room at [address]:[port] as [name]. A few quick pings first find the host's clock, then one
+  /// every [pingEvery] follows it.
+  static Future<RoomGuest> join(
+    String address,
+    int port, {
+    required String name,
+    RoomKind kind = RoomKind.watch,
+    Duration pingEvery = const Duration(seconds: 3),
+  }) async {
     final ws = await WebSocket.connect('ws://$address:$port${WatchTogether.syncPath}')
         .timeout(const Duration(seconds: 5));
     final guest = RoomGuest._(address, port, ws);
     guest._listen();
-    guest._sendHost({'t': 'hello', 'name': name});
-    guest._ping();
-    guest._pings = Timer.periodic(const Duration(seconds: 3), (_) => guest._ping());
+    guest._sendHost({'t': 'hello', 'name': name, if (kind != RoomKind.watch) 'kind': kind.name});
+    for (var i = 0; i < 6; i++) {
+      Timer(Duration(milliseconds: 60 * i), guest._ping);
+    }
+    guest._pings = Timer.periodic(pingEvery, (_) => guest._ping());
     return guest;
   }
 
-  void _ping() => _sendHost({'t': 'ping', 'c': DateTime.now().millisecondsSinceEpoch});
+  void _ping() {
+    if (!_ended.isCompleted) _sendHost({'t': 'ping', 'c': RoomClock.now()});
+  }
+
+  /// A message of the room's own kind to the host.
+  void send(Map<String, Object?> message) => _sendHost(message);
 
   void _sendHost(Map<String, Object?> m) {
     try {
@@ -383,12 +511,8 @@ class RoomGuest {
           case 'pong':
             final sent = (m['c'] as num?)?.toInt(), host = (m['h'] as num?)?.toInt();
             if (sent == null || host == null) return;
-            final now = DateTime.now().millisecondsSinceEpoch;
-            // The quickest round trip gives the truest offset (least waiting on the network).
-            if (now - sent <= _bestRoundTrip) {
-              _bestRoundTrip = now - sent;
-              _offset = SyncRules.clockOffset(sent: sent, hostTime: host, received: now);
-            }
+            clock.add(sent: sent, hostTime: host, received: RoomClock.now());
+            if (clock.count >= 3 && !_clockReady.isCompleted) _clockReady.complete();
           case 'load':
             final w = WatchMedia.fromJson(m['media']);
             if (w != null) {
@@ -403,6 +527,8 @@ class RoomGuest {
             guestNames.value = List.unmodifiable((m['names'] as List? ?? const []).whereType<String>());
           case 'end':
             _end();
+          default:
+            if (!_messages.isClosed) _messages.add(m);
         }
       },
       onDone: _end,
@@ -442,18 +568,20 @@ Map? _decode(Object? data) {
 /// A room found on the network.
 @immutable
 class FoundRoom {
-  const FoundRoom({required this.address, required this.port, required this.name, this.title});
+  const FoundRoom({required this.address, required this.port, required this.name, this.title, this.kind = RoomKind.watch});
 
   final String address;
   final int port;
   final String name;
   final String? title;
+  final RoomKind kind;
 }
 
 /// Finds rooms on the same network: asks every address of this phone's local networks (and the hotspot's) on
 /// the room ports. No multicast, so no extra permission; a /24 network is 254 quick questions.
 abstract class RoomFinder {
-  static Future<List<FoundRoom>> scan({List<String>? hosts, List<int> ports = WatchTogether.ports}) async {
+  /// Rooms of [kind] (every room when null).
+  static Future<List<FoundRoom>> scan({List<String>? hosts, List<int> ports = WatchTogether.ports, RoomKind? kind}) async {
     final candidates = hosts ?? await localNeighbours();
     final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 800);
     final found = <FoundRoom>[];
@@ -464,7 +592,10 @@ abstract class RoomFinder {
         final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 2));
         final m = jsonDecode(body);
         if (m is Map && m['app'] == 'toomu') {
-          found.add(FoundRoom(address: host, port: port, name: m['name'] as String? ?? host, title: m['title'] as String?));
+          final k = RoomKind.parse(m['kind']);
+          if (kind != null && k != kind) return;
+          found.add(FoundRoom(
+              address: host, port: port, name: m['name'] as String? ?? host, title: m['title'] as String?, kind: k));
         }
       } catch (_) {}
     }

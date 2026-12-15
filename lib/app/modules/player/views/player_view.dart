@@ -8,8 +8,11 @@ import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../services/audio_player_service.dart';
+import '../../../services/jora_speaker_service.dart';
+import '../../../widgets/gradient_pill.dart';
 import '../../../widgets/round_icon_button.dart';
 import '../../../widgets/track_artwork.dart';
+import '../../jora_speaker/views/jora_speaker_sheet.dart';
 import '../controllers/player_controller.dart';
 
 class PlayerView extends GetView<PlayerController> {
@@ -119,11 +122,16 @@ class PlayerView extends GetView<PlayerController> {
                       ),
                     ),
                     SizedBox(height: 18 * scale),
-                    RepaintBoundary(child: _SeekBar(controller: controller)),
-                    SizedBox(height: 10 * scale),
-                    _Controls(controller: controller),
-                    SizedBox(height: 22 * scale),
-                    _Tools(controller: controller),
+                    // In a Jora Speaker room the room's song plays, not this player's: its controls are the room's.
+                    if (JoraSpeakerService.to.role.value != SpeakerRole.none)
+                      const _SpeakerPanel()
+                    else ...<Widget>[
+                      RepaintBoundary(child: _SeekBar(controller: controller)),
+                      SizedBox(height: 10 * scale),
+                      _Controls(controller: controller),
+                      SizedBox(height: 22 * scale),
+                      _Tools(controller: controller),
+                    ],
                     SizedBox(height: 16 * scale),
                   ],
                 );
@@ -178,10 +186,66 @@ class _TopBar extends StatelessWidget {
             ),
           ),
           RoundIconButton(
+            icon: Icons.speaker_group_rounded,
+            size: 44,
+            active: JoraSpeakerService.to.role.value != SpeakerRole.none,
+            onTap: () => JoraSpeakerSheet.show(fromPlayer: true),
+            tooltip: 'Jora Speaker',
+          ),
+          SizedBox(width: 6 * scale),
+          RoundIconButton(
             icon: Icons.queue_music_rounded,
             size: 44,
             onTap: controller.openQueue,
             tooltip: 'Queue',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shown instead of the player's controls while this phone is in a Jora Speaker room.
+class _SpeakerPanel extends StatelessWidget {
+  const _SpeakerPanel();
+
+  @override
+  Widget build(BuildContext context) => Obx(() => _build(context));
+
+  Widget _build(BuildContext context) {
+    final double scale = context.scale;
+    final bool dark = context.isDark;
+    final Color ink = ColorConstants.textOn(dark);
+    final service = JoraSpeakerService.to;
+    final host = service.role.value == SpeakerRole.host;
+    final title = service.title.value;
+    return Container(
+      margin: EdgeInsets.symmetric(horizontal: 16 * scale),
+      padding: EdgeInsets.all(16 * scale),
+      decoration: BoxDecoration(
+        color: ColorConstants.groupOn(dark),
+        borderRadius: BorderRadius.circular(20 * scale),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            host ? 'Jora Speaker is on' : 'Playing with ${service.hostName.value ?? 'a friend'}',
+            style: TextStyle(fontSize: 15 * scale, fontWeight: FontWeight.w700, color: ink),
+          ),
+          SizedBox(height: 4 * scale),
+          Text(
+            title == null ? 'Every phone plays the same song.' : 'Every phone plays $title.',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13 * scale, color: ink.withValues(alpha: 0.6)),
+          ),
+          SizedBox(height: 12 * scale),
+          GradientPill(
+            label: host ? 'Play, pause and sides' : 'Open Jora Speaker',
+            icon: Icons.speaker_group_rounded,
+            height: 46,
+            onTap: () => JoraSpeakerSheet.show(fromPlayer: true),
           ),
         ],
       ),
