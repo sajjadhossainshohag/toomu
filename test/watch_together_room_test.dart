@@ -234,6 +234,31 @@ void main() {
     expect(host.port, isNotNull);
   });
 
+  test("a web page in a browser on the Wi-Fi can't join a room or reach it by a site's name", () async {
+    final host = RoomHost('Host');
+    final port = await host.start(port: 0);
+    addTearDown(host.stop);
+    host.load(const WatchMedia.youtube('abcdefghijk', 'Private evening'));
+    // A browser's WebSocket says which page opened it: no web page may sit in the room (and steer the host).
+    await expectLater(
+      WebSocket.connect('ws://127.0.0.1:$port${WatchTogether.syncPath}', headers: {'origin': 'http://ads.example'}),
+      throwsA(isA<WebSocketException>()),
+    );
+    // DNS rebinding: a web site's own name pointed at the phone's address.
+    final client = HttpClient();
+    addTearDown(client.close);
+    final req = await client.getUrl(Uri.parse('http://127.0.0.1:$port${WatchTogether.roomPath}'));
+    req.headers.host = 'ads.example';
+    final res = await req.close();
+    await res.drain<void>();
+    expect(res.statusCode, HttpStatus.forbidden);
+    // Toomu itself still finds and joins it.
+    expect(await RoomFinder.scan(hosts: ['127.0.0.1'], ports: [port]), hasLength(1));
+    final guest = await RoomGuest.join('127.0.0.1', port, name: 'Friend');
+    addTearDown(guest.leave);
+    expect((await next(guest.loads)).id, 'abcdefghijk');
+  });
+
   test("the host's song streams to friends as audio", () async {
     final dir = await Directory.systemTemp.createTemp('toomu_speaker_');
     addTearDown(() => dir.delete(recursive: true));

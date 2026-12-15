@@ -59,8 +59,25 @@ class WatchTogetherService extends GetxService {
   /// Whether the video now playing can be shared: YouTube, or a file on this phone (not the private folder).
   bool get canHost => !_session.private && _AppPlayer(_session).shareable != null;
 
+  /// A room is being started: a second tap would start a second room (holding the other room port) that
+  /// nothing ends.
+  bool _starting = false;
+
+  /// Moves on with each [leave]: a start still under way when the player closed gives up.
+  int _run = 0;
+
   Future<void> startHosting() async {
-    if (role.value != TogetherRole.none || !canHost) return;
+    if (role.value != TogetherRole.none || _starting || !canHost) return;
+    _starting = true;
+    try {
+      await _startHosting();
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<void> _startHosting() async {
+    final run = _run;
     final room = RoomHost(deviceName);
     try {
       await room.start(port: debugPort);
@@ -70,8 +87,13 @@ class WatchTogetherService extends GetxService {
     }
     // The video comes back from a TV first (TV Link): the room follows this phone's player.
     await _endTvLink(resume: true);
+    final own = await RoomFinder.ownAddresses();
+    if (run != _run || !canHost) {
+      await room.stop(); // the player closed (or left the room) while the room started
+      return;
+    }
     room.guestNames.addListener(() => friends.assignAll(room.guestNames.value));
-    addresses.assignAll(await RoomFinder.ownAddresses());
+    addresses.assignAll(own);
     _host = HostSession(room, _AppPlayer(_session));
     role.value = TogetherRole.host;
     debugPrint('[Together] hosting on ${addresses.join(', ')}:${room.port}');
@@ -81,6 +103,7 @@ class WatchTogetherService extends GetxService {
 
   /// Joins a room found nearby, or one at an [address] the friend read out.
   Future<bool> join(String address, int port) async {
+    _run++; // a room still starting gives up: this phone joins a friend's instead
     if (role.value != TogetherRole.none) await leave();
     final RoomGuest link;
     try {
@@ -119,6 +142,7 @@ class WatchTogetherService extends GetxService {
   }
 
   Future<void> leave() async {
+    _run++;
     final host = _host, guest = _guest;
     _host = null;
     _guest = null;
