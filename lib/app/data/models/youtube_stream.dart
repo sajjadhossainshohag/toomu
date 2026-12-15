@@ -1,3 +1,4 @@
+import '../../core/utils/data_saver.dart';
 import 'media_format.dart';
 import 'video_item.dart';
 import 'yt_info.dart';
@@ -9,6 +10,14 @@ abstract class YoutubeStream {
   /// vertical Shorts count by their width).
   static const defaultQuality = 1080;
 
+  /// Set by DataSaverService while the data saver is on: the codecs it may trade into, best first (see
+  /// DataSaver.codecOrder). Null: the usual pick.
+  static List<VideoCodec>? saverCodecs;
+
+  /// Set by DataSaverService while the data saver is on: the quality the player's view shows in full (see
+  /// DataSaver.visibleCap); the start quality is capped by it.
+  static int? Function(List<int> available, int preferred)? saverCap;
+
   /// Codecs phones decode in hardware almost everywhere, best first. AV1
   /// often isn't, and decoding it in software heats the phone.
   static int _codecRank(String? vcodec) {
@@ -17,6 +26,9 @@ abstract class YoutubeStream {
     if (c.startsWith('vp9') || c.startsWith('vp09')) return 1;
     return 2;
   }
+
+  static int? _bitrate(YtFormat f, Duration? duration) =>
+      DataSaver.bitrateOf(filesize: f.filesize, url: f.url, tbrKbps: f.tbr, duration: duration);
 
   static String _codecName(String? vcodec) {
     final c = vcodec ?? '';
@@ -48,20 +60,34 @@ abstract class YoutubeStream {
               if (c != 0) return c;
               return (b.fps ?? 0).compareTo(a.fps ?? 0);
             });
-          final f = group.first;
-          final fps = f.fps ?? 0;
           final name = q >= 2160 ? '4K' : '${q}p';
-          return StreamQuality(
-            label: fps > 30 ? '$name${fps.round()}' : name,
-            quality: q,
-            videoUri: f.url!,
-            audioUri: audio.url,
-            httpHeaders: f.httpHeaders,
-            width: f.width ?? 0,
-            height: f.height ?? 0,
-            codec: _codecName(f.vcodec),
-            fps: f.fps,
+          StreamQuality of(YtFormat f, {StreamQuality? plain}) {
+            final fps = f.fps ?? 0;
+            return StreamQuality(
+              label: fps > 30 ? '$name${fps.round()}' : name,
+              quality: q,
+              videoUri: f.url!,
+              audioUri: audio.url,
+              httpHeaders: f.httpHeaders,
+              width: f.width ?? 0,
+              height: f.height ?? 0,
+              codec: _codecName(f.vcodec),
+              fps: f.fps,
+              bitrate: _bitrate(f, info.duration),
+              plain: plain,
+            );
+          }
+
+          final plain = of(group.first);
+          final order = saverCodecs;
+          if (order == null) return plain;
+          // Data saver: the smallest stream of the same picture the phone decodes in hardware.
+          final pick = DataSaver.choose(
+            [for (final f in group) (vcodec: f.vcodec, fps: f.fps, bitrate: _bitrate(f, info.duration))],
+            0,
+            order,
           );
+          return pick == 0 ? plain : of(group[pick], plain: plain);
         }(),
     ];
   }
@@ -104,7 +130,9 @@ abstract class YoutubeStream {
     }
 
     if (list.isEmpty) return simple;
-    final cap = preferred ?? defaultQuality;
+    var cap = preferred ?? defaultQuality;
+    final visible = saverCap?.call([for (final q in list) q.quality], cap);
+    if (visible != null && visible < cap) cap = visible;
     final start = list.firstWhere((q) => q.quality <= cap, orElse: () => list.last);
     return VideoItem(
       uri: '',

@@ -17,6 +17,7 @@ import '../../../widgets/outline_pill.dart';
 import '../../../widgets/top_fade.dart';
 import '../../player/views/widgets/sleep_timer_sheet.dart';
 import '../controllers/settings_controller.dart';
+import 'data_saver_page.dart';
 import 'storage_page.dart';
 
 class SettingsView extends GetView<SettingsController> {
@@ -223,6 +224,13 @@ class SettingsView extends GetView<SettingsController> {
                         toggled: controller.settings.videoBackgroundPlay.value,
                         onTap: () => controller.settings
                             .setVideoBackgroundPlay(!controller.settings.videoBackgroundPlay.value),
+                      ),
+                      AppRow(
+                        icon: Icons.data_saver_on_rounded,
+                        tint: ColorConstants.tileDownloads,
+                        label: 'Data saver',
+                        value: controller.settings.dataSaverMode.value.label,
+                        onTap: DataSaverPage.open,
                       ),
                       AppRow(
                         icon: Icons.skip_next_rounded,

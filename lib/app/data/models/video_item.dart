@@ -175,6 +175,8 @@ class StreamQuality {
     this.httpHeaders = const {},
     this.codec,
     this.fps,
+    this.bitrate,
+    this.plain,
   });
 
   /// "1080p60", "720p", "4K"…
@@ -205,4 +207,15 @@ class StreamQuality {
   /// "H.264", "VP9", "AV1".
   final String? codec;
   final double? fps;
+
+  /// Average bitrate of the video stream (bit/s), when known.
+  final int? bitrate;
+
+  /// Data saver: the stream the app would play at this quality without it (a bigger codec), when the saver
+  /// picked another one. The data meter compares the two; a decoder that turns out not to be in hardware
+  /// switches back to it.
+  final StreamQuality? plain;
+
+  /// The usual stream at this quality: [plain], or this one when the saver changed nothing.
+  StreamQuality get usual => plain ?? this;
 }

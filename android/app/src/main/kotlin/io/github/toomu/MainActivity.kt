@@ -137,6 +137,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     // ---------------------------------------------------- picture-in-picture
 
     private var videoChannel: MethodChannel? = null
+    private var dataSaver: DataSaverBridge? = null
 
     /** Enter PiP when the user leaves the app (set while a video plays). */
     private var pipAutoEnter = false
@@ -373,6 +374,9 @@ class MainActivity : AudioServiceFragmentActivity() {
         }
         // Incognito browser tabs' own WebView profile.
         IncognitoBridge(flutterEngine)
+        // Data saver: metered network (and its changes), hardware video decoders.
+        dataSaver?.dispose()
+        dataSaver = DataSaverBridge(applicationContext, messenger)
 
         // Links shared to Toomu ("Download with Toomu") and bubble taps.
         pendingIntent = payloadOf(intent)
@@ -1013,6 +1017,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     override fun onDestroy() {
         window.decorView.viewTreeObserver.let { if (it.isAlive) it.removeOnPreDrawListener(atOnce) }
         VideoMediaBridge.listener = null
+        dataSaver?.dispose()
         if (followingPhone) contentResolver.unregisterContentObserver(autoRotateSetting)
         releaseLock()
         stopService(Intent(this, VideoBackgroundService::class.java))

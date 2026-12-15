@@ -17,6 +17,7 @@ import '../../../core/values/app_constants.dart';
 import '../../../data/models/video_item.dart';
 import '../../../data/repositories/video_resume_repository.dart';
 import '../../../services/audio_player_service.dart';
+import '../../../services/data_saver_service.dart';
 import '../../../services/settings_service.dart';
 import '../../../services/storage_service.dart';
 import '../../../services/video_session_service.dart';
@@ -344,16 +345,19 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    // Back in sight (PiP after the screen comes on is visible but only "inactive").
+    if (state == AppLifecycleState.resumed || (state == AppLifecycleState.inactive && inPip.value)) {
       _session.setVideoEnabled(true);
+      DataSaverService.shown();
       return;
     }
     if (state != AppLifecycleState.paused) return;
     _savePosition();
     // In PiP the activity is visible, so this only fires when the app is
     // really gone (Home without PiP, screen off): keep playing only with
-    // background play on, otherwise pause like MX.
-    if (inPip.value) return;
+    // background play on, otherwise pause like MX. PiP with the screen off plays on; the data saver turns its
+    // picture off like background play's.
+    if (inPip.value) return DataSaverService.hiddenInPip();
     if (!backgroundPlay.value || _session.private) {
       player.pause();
     } else {
@@ -918,8 +922,12 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     _scheduleHide();
     if (picked == null || identical(picked, now)) return;
     StorageService.to.write(AppConstants.kStreamQuality, picked.quality);
+    if (Get.isRegistered<DataSaverService>()) DataSaverService.to.manualQuality(current.resumeKey); // theirs wins
     await _switchStream(current.withQuality(picked));
   }
+
+  /// Another stream of the same video (the data saver's quality for the view), at the same position.
+  Future<void> switchTo(VideoItem item) => _switchStream(item);
 
   /// Plays [item] in place of the current one, at the same position.
   Future<void> _switchStream(VideoItem item, {bool? play}) async {

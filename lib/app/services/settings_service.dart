@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../core/utils/data_saver.dart';
 import '../core/utils/device_profile.dart';
 import '../core/values/app_constants.dart';
 import 'storage_service.dart';
@@ -34,6 +35,14 @@ class SettingsService extends GetxService {
     _storage.write(AppConstants.kDecoderCrashedOn, _decoderCrashedOn);
   }
 
+  /// Smart data saver (DataSaverService): Auto (on while the network is metered), Always or Off.
+  final dataSaverMode = DataSaverMode.auto.obs;
+
+  void setDataSaverMode(DataSaverMode mode) {
+    dataSaverMode.value = mode;
+    _storage.write(AppConstants.kDataSaverMode, mode.name);
+  }
+
   final captureMedia = true.obs;
   final clipboardLinks = true.obs;
 
@@ -64,6 +73,7 @@ class SettingsService extends GetxService {
       if (_decoderCrashedOn == null) noteDecoderCrash(); // the earlier switch was off: keep it so for now
       _storage.remove(AppConstants.kVideoHardwareDecoding);
     }
+    dataSaverMode.value = DataSaverMode.parse(_storage.read<String>(AppConstants.kDataSaverMode));
     captureMedia.value = _storage.read<bool>(AppConstants.kCaptureMedia) ?? true;
     clipboardLinks.value = _storage.read<bool>(AppConstants.kClipboardLinks) ?? true;
     blockRedirects.value = _storage.read<bool>(AppConstants.kBlockRedirects) ?? true;

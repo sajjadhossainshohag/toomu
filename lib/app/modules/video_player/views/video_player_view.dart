@@ -12,6 +12,8 @@ import '../../../core/theme/design_metrics.dart';
 import '../../../core/utils/chapters.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../widgets/option_sheet.dart';
+import '../../../services/data_saver_service.dart';
+import '../../../widgets/data_saver_badge.dart';
 import '../controllers/video_playback_controller.dart';
 import 'player_tap_area.dart';
 import 'watch_details.dart';
@@ -48,6 +50,7 @@ class VideoPlayerView extends GetView<VideoPlaybackController> {
             controller.screenSize = constraints.biggest;
             controller.watching = watch;
             controller.viewTop = watch ? MediaQuery.paddingOf(context).top : 0;
+            if (Get.isRegistered<DataSaverService>()) DataSaverService.to.playerView(box, MediaQuery.devicePixelRatioOf(context));
             // The status bar shows over the watch page, like YouTube; full screen hides the bars.
             controller.showSystemBars(watch);
             final content = _player(context, box, watch);
@@ -305,6 +308,7 @@ class _FullControls extends GetView<VideoPlaybackController> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
+                                const DataSaverBadge(),
                                 // YouTube streams: quality menu.
                                 Obx(() {
                                   if (controller.items.isEmpty) return const SizedBox.shrink();
