@@ -31,14 +31,16 @@ abstract class TogetherPlayer {
 
 /// Turns a player's events into what a person did: pressed play or pause, or jumped somewhere (a seek, not
 /// playing on). Changes the room made itself are not counted: the play/pause or jump it [expect]ed, and
-/// anything while a new video settles ([quiet]). A tap right after the room moved the player still counts.
+/// anything while a new video settles ([quiet]) or while the player loads (no duration yet: opening a file,
+/// also the same video again at another quality, first reports a pause at 0). A tap right after the room moved
+/// the player still counts.
 class _Intents {
   _Intents(this.player, {required this.onPlaying, required this.onJump}) {
     _last = player.position;
     _lastAt = DateTime.now();
     _subs = [
       player.playingChanges.listen((p) {
-        if (_quiet) return;
+        if (_quiet || _loading) return;
         if (_ours(_expectedPlaying) == p) {
           _expectedPlaying = null;
           return;
@@ -56,7 +58,7 @@ class _Intents {
         );
         _last = pos;
         _lastAt = now;
-        if (!jumped || _quiet) return;
+        if (!jumped || _quiet || _loading) return;
         final target = _ours(_expectedPosition);
         if (target != null && (pos - target).abs() < const Duration(seconds: 2)) {
           _expectedPosition = null;
@@ -78,6 +80,9 @@ class _Intents {
   (Duration, DateTime)? _expectedPosition;
 
   bool get _quiet => DateTime.now().isBefore(_quietUntil);
+
+  /// A file is opening (media_kit stopped the last one: paused, at 0): nobody's doing.
+  bool get _loading => player.duration == Duration.zero;
 
   /// What the room set, if it was set in the last few seconds (a player can be slow to report it).
   static T? _ours<T>((T, DateTime)? e) =>
@@ -110,8 +115,22 @@ class HostSession {
       player.mediaChanges.listen((_) => _sendMedia()),
       player.rates.listen((_) => _sendState()),
       room.commands.listen(_apply),
+      // Loaded again after a held heartbeat: where it plays now, at once.
+      player.positions.listen((_) {
+        if (_held && player.duration != Duration.zero) {
+          _held = false;
+          _sendState();
+        }
+      }),
     ];
-    _heartbeat = Timer.periodic(heartbeat, (_) => _sendState());
+    // Not while a file opens (the same video at another quality too): its "paused at 0" would stop everyone.
+    _heartbeat = Timer.periodic(heartbeat, (_) {
+      if (player.duration == Duration.zero) {
+        _held = true;
+      } else {
+        _sendState();
+      }
+    });
     _sendMedia();
   }
 
@@ -124,6 +143,7 @@ class HostSession {
   late final _Intents _intents;
   late final List<StreamSubscription<Object?>> _subs;
   late final Timer _heartbeat;
+  bool _held = false;
   WatchMedia? _media;
 
   void _sendMedia() {
