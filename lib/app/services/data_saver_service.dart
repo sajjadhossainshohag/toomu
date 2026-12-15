@@ -49,7 +49,17 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
 
   /// Bumped when the meter changes (the Data saver page listens).
   final meterVersion = 0.obs;
-  DataMeter meter = DataMeter();
+  DataMeter _meter = DataMeter();
+
+  /// The data meter, with what streamed since the last tick added.
+  DataMeter get meter {
+    _flushStreamed(notify: false); // read in the page's build: no rebuild from here
+    return _meter;
+  }
+
+  /// Bytes streamed per video since the last tick: the proxy reports every network packet (hundreds a second on
+  /// a fast line), so they are added to the meter, and the page told, once per tick.
+  final Map<String?, int> _streamed = {};
   bool _dirty = false;
   DateTime _savedAt = DateTime.now();
 
@@ -63,7 +73,7 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
   VideoSessionService? get _session => Get.isRegistered<VideoSessionService>() ? VideoSessionService.to : null;
 
   DataSaverService init() {
-    meter = DataMeter.fromJson(_storage.read<Map<dynamic, dynamic>>(AppConstants.kDataMeter));
+    _meter = DataMeter.fromJson(_storage.read<Map<dynamic, dynamic>>(AppConstants.kDataMeter));
     final cached = _storage.read<Map<dynamic, dynamic>>(AppConstants.kHardwareDecoders);
     final build = DeviceProfile.systemBuild;
     final known = cached != null && build.isNotEmpty && cached['build'] == build;
@@ -102,10 +112,19 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
   }
 
   void applyNetwork(Map<dynamic, dynamic> m) {
+    _flushStreamed(); // what came so far went over the network before
+    _offByNetwork = true;
     metered.value = m['metered'] == true;
     network.value = NetworkKind.parse(m['kind'] as String?);
     _update();
+    _offByNetwork = false;
   }
+
+  /// The saver went off because the network changed (not by the person's choice): Wi-Fi may come and go.
+  bool _offByNetwork = false;
+
+  /// The saver is off because the network changed last (Wi-Fi came), not because the person turned it off.
+  bool _offWithWifi = false;
 
   void _update() {
     final on = DataSaver.active(_settings.dataSaverMode.value, metered: metered.value, windows: HostOs.isWindows);
@@ -121,6 +140,7 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
         : null;
     YoutubeStream.saverCap = on ? _capAtStart : null;
     if (changed) {
+      _offWithWifi = !on && _offByNetwork;
       debugPrint('[DataSaver] ${on ? 'on' : 'off'} (${_settings.dataSaverMode.value.label}, '
           '${network.value.label}${metered.value ? ', metered' : ''})');
       applyReadAhead();
@@ -226,6 +246,8 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
   static Duration stepUpAfter = const Duration(milliseconds: 1500);
   @visibleForTesting
   static Duration stepDownAfter = const Duration(seconds: 6);
+  @visibleForTesting
+  static Duration settleAfter = const Duration(seconds: 20);
 
   @visibleForTesting
   bool Function()? debugBusy;
@@ -254,6 +276,9 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
     _pending?.cancel();
     _pendingTarget = target;
     final up = target.quality > (item.currentQuality?.quality ?? 0);
+    // Back to the usual quality because Wi-Fi came: only once it has stayed a while (at the edge of its reach it
+    // comes and goes, and each switch reopens the stream).
+    final settling = up && !active.value && _offWithWifi;
     void fire() {
       final now = _session?.current;
       if (now == null || now.resumeKey != item.resumeKey) {
@@ -273,7 +298,7 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
       unawaited(_switchTo(now.withQuality(still)));
     }
 
-    _pending = Timer(up ? stepUpAfter : stepDownAfter, fire);
+    _pending = Timer(settling ? settleAfter : (up ? stepUpAfter : stepDownAfter), fire);
   }
 
   /// The player is loading, buffering or being dragged to another point: not the moment to switch streams.
@@ -331,8 +356,18 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
 
   /// From StreamProxy: [fromYouTube] bytes fetched for a player of [videoId].
   void countStreamed(String? videoId, int fromYouTube, int served) {
-    meter.addUsed(at: clock(), kind: network.value, bytes: fromYouTube, videoId: videoId, title: _titleOf(videoId));
-    _changed();
+    if (fromYouTube > 0) _streamed[videoId] = (_streamed[videoId] ?? 0) + fromYouTube;
+  }
+
+  void _flushStreamed({bool notify = true}) {
+    if (_streamed.isEmpty) return;
+    final at = clock();
+    _streamed.forEach((id, bytes) {
+      _meter.addUsed(at: at, kind: network.value, bytes: bytes, videoId: id, title: _titleOf(id));
+    });
+    _streamed.clear();
+    _dirty = true;
+    if (notify) meterVersion.value++;
   }
 
   String? _titleOf(String? videoId) {
@@ -349,10 +384,11 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
   }
 
   void saveMeter() {
+    _flushStreamed();
     if (!_dirty) return;
     _dirty = false;
     _savedAt = clock();
-    _storage.write(AppConstants.kDataMeter, meter.toJson());
+    _storage.write(AppConstants.kDataMeter, _meter.toJson());
   }
 
   String? _lastKey;
@@ -383,7 +419,7 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
       videoOffBySaver: offBySaver,
     );
     if (saved.codec + saved.resolution + saved.audioOnly <= 0) return;
-    meter.addSaved(at: clock(), saved: saved, videoId: item.youtubeId, title: item.title);
+    _meter.addSaved(at: clock(), saved: saved, videoId: item.youtubeId, title: item.title);
     _changed();
   }
 
@@ -393,6 +429,7 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
   Future<String> Function()? debugHwdecCurrent;
 
   void _onTick() {
+    _flushStreamed();
     final session = _session;
     final item = session?.current;
     if (session != null && item != null && session.hasPlayer && item.isStream) {

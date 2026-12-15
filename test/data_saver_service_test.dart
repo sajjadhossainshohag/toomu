@@ -91,6 +91,7 @@ void main() {
   setUp(() {
     DataSaverService.stepUpAfter = const Duration(milliseconds: 30);
     DataSaverService.stepDownAfter = const Duration(milliseconds: 60);
+    DataSaverService.settleAfter = const Duration(milliseconds: 300);
   });
 
   tearDown(() async {
@@ -360,6 +361,38 @@ void main() {
     saver.saveMeter();
     final stored = DataMeter.fromJson(StorageService.to.read<Map<dynamic, dynamic>>(AppConstants.kDataMeter));
     expect(stored.month(DateTime.now()).used, 1500);
+  });
+
+  test('streaming does not update the data meter for every network packet', () async {
+    final (saver, session) = await start();
+    session.items.add(video([h1080], h1080));
+    final before = saver.meterVersion.value;
+    for (var i = 0; i < 500; i++) {
+      saver.countStreamed('abc', 16 << 10, 16 << 10); // a long movie's packets, as the proxy reports them
+    }
+    expect(saver.meterVersion.value - before, lessThanOrEqualTo(1), reason: 'the Data saver page rebuilt per packet');
+    expect(saver.meter.month(DateTime.now()).used, 500 * (16 << 10), reason: 'nothing lost');
+  });
+
+  test('Wi-Fi coming and going while watching does not switch the quality back and forth', () async {
+    final (saver, session) = await start();
+    session.items.add(video([a1080, a720, a480], a1080));
+    saver.playerView(const Size(392.7, 220.9), 2.75); // upright watch page: 720p is enough
+    network.add({'metered': true, 'kind': 'mobile'});
+    await wait();
+    expect(switched.single.currentQuality, a720);
+    session.items[0] = switched.single;
+    switched.clear();
+    for (var i = 0; i < 2; i++) {
+      network.add({'metered': false, 'kind': 'wifi'});
+      await wait();
+      network.add({'metered': true, 'kind': 'mobile'});
+      await wait();
+    }
+    expect(switched, isEmpty, reason: 'every flap of the network reopened the video');
+    network.add({'metered': false, 'kind': 'wifi'});
+    await wait(500);
+    expect(switched.single.currentQuality, a1080, reason: 'settled on Wi-Fi: the usual quality again');
   });
 
   testWidgets('the Data saver page shows the mode, this month and the videos', (tester) async {
