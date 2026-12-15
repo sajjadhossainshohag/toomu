@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
+import '../../../core/utils/folder_scan.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/host_os.dart';
 import '../../../data/models/download_task.dart';
@@ -95,18 +96,21 @@ class StorageUsage {
 
   static Future<StorageUsage> measure() async {
     final s = DownloadService.to;
+    await s.ready;
     final f = s.folders;
     final privateDir = '${(await getApplicationSupportDirectory()).path}/private';
     final cacheDirs = await _cacheDirs();
     final done = s.completed;
     final paths = [for (final t in done) t.filePath];
-    final measured = await Isolate.run(() => (
-          videos: measureDownloads(f.video),
-          audio: measureDownloads(f.audio),
-          files: measureDownloads(f.files),
+    // Folders unchanged since the last look (this page measures again after every cleanup) aren't walked again.
+    final measured = await FolderScans.run((scan) => (
+          videos: scan.measureDownloads(f.video),
+          audio: scan.measureDownloads(f.audio),
+          files: scan.measureDownloads(f.files),
+          // Walked in full: files are copied into it, growing in place.
           private: measurePath(privateDir),
-          cache: cacheDirs.fold<int>(0, (sum, d) => sum + measurePath(d).bytes),
-          sizes: [for (final p in paths) measurePath(p).bytes],
+          cache: cacheDirs.fold<int>(0, (sum, d) => sum + scan.measure(d).bytes),
+          sizes: [for (final p in paths) scan.sizeOf(p) ?? measurePath(p).bytes],
         ));
     final biggest = [
       for (var i = 0; i < done.length; i++)

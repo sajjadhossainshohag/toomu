@@ -108,7 +108,14 @@ class _LibraryViewState extends State<LibraryView> {
                   itemCount: list.length,
                   itemBuilder: (_, i) {
                     final v = list[i];
-                    if (!removable) return VideoRow(video: v, onTap: () => yt.watchFromCard(v));
+                    if (!removable) {
+                      return VideoRow(
+                        video: v,
+                        onTap: () => yt.watchFromCard(v),
+                        onPressStart: () => yt.prefetch(v),
+                        onPressCancel: () => yt.cancelPrefetch(v),
+                      );
+                    }
                     return Dismissible(
                       key: ValueKey('${_later ? 'later' : 'seen'}:${v.id.value}'),
                       direction: DismissDirection.endToStart,
@@ -119,7 +126,12 @@ class _LibraryViewState extends State<LibraryView> {
                         color: ColorConstants.error.withValues(alpha: 0.15),
                         child: const Icon(Icons.delete_outline_rounded, color: ColorConstants.error),
                       ),
-                      child: VideoRow(video: v, onTap: () => yt.watchFromCard(v)),
+                      child: VideoRow(
+                        video: v,
+                        onTap: () => yt.watchFromCard(v),
+                        onPressStart: () => yt.prefetch(v),
+                        onPressCancel: () => yt.cancelPrefetch(v),
+                      ),
                     );
                   },
                   ),

@@ -25,6 +25,11 @@ Video _video(String id, String title) => Video(VideoId(id), title, 'Some Channel
 
 class _Yt extends YoutubeController {
   final opened = <String>[];
+  final pressed = <String>[];
+
+  // No network in tests: the lookup a press starts is only recorded.
+  @override
+  void prefetch(Video video) => pressed.add(video.id.value);
 
   @override
   // ignore: must_call_super
@@ -97,6 +102,7 @@ void main() {
 
     await tester.tap(find.text('Half watched'));
     expect(yt.opened, ['aaaaaaaaaaa']);
+    expect(yt.pressed, ['aaaaaaaaaaa'], reason: 'the lookup starts as the finger touches the card');
   });
 
   testWidgets('the downloads bar shows only while something downloads', (tester) async {

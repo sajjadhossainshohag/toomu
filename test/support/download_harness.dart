@@ -182,7 +182,7 @@ class FakeYtDlp extends YtDlpService {
     bool Function()? stopped,
     String? youtubeArgs,
     Duration? attemptLimit,
-    bool Function(YtDlpResult result)? accept,
+    FutureOr<bool> Function(YtDlpResult result)? accept,
     Set<String?> skip = const {},
   }) => _run(YtDlpCall('fallback', id, args, url), onLine);
 
@@ -250,8 +250,8 @@ class DownloadHarness {
   /// A download service as at app start (a second call is a restart: it reads the saved list).
   Future<DownloadService> start() async {
     if (Get.isRegistered<DownloadService>()) Get.delete<DownloadService>(force: true);
-    // <DownloadService> spelled out: in an async function the type would be FutureOr<DownloadService>.
-    service = Get.put<DownloadService>(await DownloadService().init());
+    service = Get.put<DownloadService>(DownloadService().init());
+    await service.ready;
     // The start-up look for files left by an earlier install ends before the test writes any.
     await service.restoreLibrary();
     return service;

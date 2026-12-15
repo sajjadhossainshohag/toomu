@@ -25,7 +25,8 @@ class StorageService extends GetxService {
         GetStorage.init(),
         // GetStorage rewrites a box's whole file on every write: data written
         // often gets a file of its own instead of rewriting everything else.
-        for (final box in [logsBox, downloadsBox, positionsBox, queueBox, browserBox]) GetStorage.init(box),
+        // downloadsBox: opened after the first frame (AppServices._openDownloads).
+        for (final box in [logsBox, positionsBox, queueBox, browserBox]) GetStorage.init(box),
       ]);
 
   final GetStorage _box;

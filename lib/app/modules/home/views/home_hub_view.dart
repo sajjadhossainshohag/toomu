@@ -13,6 +13,7 @@ import '../../../services/download_service.dart';
 import '../../../widgets/app_group.dart';
 import '../../../widgets/app_header.dart';
 import '../../../widgets/app_search_field.dart';
+import '../../../widgets/press_start.dart';
 import '../../../widgets/top_fade.dart';
 import '../../../widgets/track_artwork.dart';
 import '../../browser/address.dart';
@@ -94,11 +95,12 @@ class _ContinueWatching extends StatelessWidget {
               separatorBuilder: (_, _) => SizedBox(width: 10 * scale),
               itemBuilder: (_, i) {
                 final (video, progress) = started[i];
-                return SizedBox(
+                YoutubeController yt() => Get.find<YoutubeController>();
+                final card = SizedBox(
                   width: 160 * scale,
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12 * scale),
-                    onTap: () => Get.find<YoutubeController>().watchFromCard(video),
+                    onTap: () => yt().watchFromCard(video),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
@@ -142,6 +144,7 @@ class _ContinueWatching extends StatelessWidget {
                     ),
                   ),
                 );
+                return PressStart(onStart: () => yt().prefetch(video), onCancel: () => yt().cancelPrefetch(video), child: card);
               },
             ),
           ),

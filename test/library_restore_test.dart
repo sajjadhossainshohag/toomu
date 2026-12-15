@@ -136,4 +136,28 @@ void main() {
     await DownloadHarness.until(() => h.service.tasks.length == 2, what: 'the music to be restored');
     expect(h.service.tasks.map((t) => t.title).toSet(), {'Old', 'Song'});
   });
+  test('music the permission was hiding comes back though its folder looks unchanged', () async {
+    // Android doesn't change a folder when a grant lets Toomu see more of it: the same folder, same time.
+    Future<void> sameFolderTime(String rel) async {
+      final r = await Process.run('touch', ['-m', '-d', '@1700000000', '${h.root}/$rel']);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    }
+
+    final perms = _VideosOnly();
+    Get.delete<PermissionService>(force: true);
+    Get.put<PermissionService>(perms);
+    file('Video/Old.mp4');
+    Directory('${h.root}/Audio').createSync(recursive: true);
+    await sameFolderTime('Audio');
+    await reinstall();
+    expect(h.service.tasks.map((t) => t.title), ['Old'], reason: 'the music is hidden for now');
+
+    // Music is allowed: the song was there all along, now Toomu may see it.
+    file('Audio/Song.mp3');
+    await sameFolderTime('Audio');
+    perms.music = true;
+    perms.mediaGrants.value++;
+    await DownloadHarness.until(() => h.service.tasks.length == 2, what: 'the music to be restored');
+    expect(h.service.tasks.map((t) => t.title).toSet(), {'Old', 'Song'});
+  });
 }

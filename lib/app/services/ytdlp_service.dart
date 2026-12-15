@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/utils/error_text.dart';
+import '../core/utils/json_off_thread.dart';
 import '../core/values/app_constants.dart';
 import '../data/models/yt_collection.dart';
 import '../data/models/yt_info.dart';
@@ -229,7 +229,7 @@ class YtDlpService extends GetxService {
       url,
     );
     if (!r.ok) throw YtDlpException(r.err);
-    var json = jsonDecode(r.out) as Map<String, dynamic>;
+    var json = await decodeInfoJson(r.out);
     final entries = json['entries'];
     if (entries is List && entries.isNotEmpty && entries.first is Map) {
       json = Map<String, dynamic>.from(entries.first as Map);
@@ -312,7 +312,7 @@ class YtDlpService extends GetxService {
       youtubeArgs: 'skip=hls,translated_subs',
       attemptLimit: infoAttemptLimit,
       stopped: () => _infoCanceled.contains(url),
-      accept: hasAdaptiveVideo,
+      accept: hasAdaptiveVideoOffThread,
     );
     if (_infoCanceled.contains(url)) throw const YtDlpCanceled();
     if (!r.ok) throw YtDlpException(r.err);
@@ -331,16 +331,21 @@ class YtDlpService extends GetxService {
   /// "object is unsendable".
   @visibleForTesting
   static Future<Map<String, dynamic>> decodeInfoJson(String json) =>
-      Isolate.run(() => jsonDecode(json) as Map<String, dynamic>);
+      decodeJsonOffThread(json).then((v) => v as Map<String, dynamic>);
 
   /// A lookup is only good if it has separate video streams (what HD
   /// downloads are made of). A client that only gets the old combined
   /// 360p stream would silently cap the quality list, so the next one is
   /// tried instead.
   @visibleForTesting
-  static bool hasAdaptiveVideo(YtDlpResult r) {
+  static bool hasAdaptiveVideo(YtDlpResult r) => _adaptiveIn(r.out);
+
+  /// [hasAdaptiveVideo] with the info JSON (several MB for long videos) decoded off the UI thread.
+  static Future<bool> hasAdaptiveVideoOffThread(YtDlpResult r) => parseOffThread(r.out, _adaptiveIn);
+
+  static bool _adaptiveIn(String out) {
     try {
-      final info = jsonDecode(r.out) as Map<String, dynamic>;
+      final info = jsonDecode(out) as Map<String, dynamic>;
       final formats = (info['formats'] as List?) ?? const [];
       return formats.any((f) {
         final m = f as Map<String, dynamic>;
@@ -455,7 +460,7 @@ class YtDlpService extends GetxService {
     bool Function()? stopped,
     String? youtubeArgs,
     Duration? attemptLimit,
-    bool Function(YtDlpResult result)? accept,
+    FutureOr<bool> Function(YtDlpResult result)? accept,
     Set<String?> skip = const {},
   }) async {
     await _waitForUpdate();
@@ -491,7 +496,7 @@ class YtDlpService extends GetxService {
         limit: attemptLimit,
       );
       result = run.result;
-      if (result.ok && accept != null && !accept(result)) {
+      if (result.ok && accept != null && !await accept(result)) {
         debugPrint(
           '[yt-dlp] player_client=${client ?? 'default'} gave no HD formats; trying the next',
         );
@@ -558,7 +563,7 @@ class YtDlpService extends GetxService {
     void Function(String line)? onLine,
     String? youtubeArgs,
     Duration? attemptLimit,
-    bool Function(YtDlpResult result)? accept,
+    FutureOr<bool> Function(YtDlpResult result)? accept,
   }) async {
     final account = YoutubeAccountService.to;
     if (!account.signedIn.value) return failed;
@@ -584,7 +589,7 @@ class YtDlpService extends GetxService {
       limit: attemptLimit == null ? null : attemptLimit * 2,
     );
     final r = run.result;
-    if (r.ok && (accept?.call(r) ?? true)) {
+    if (r.ok && (accept == null || await accept(r))) {
       debugPrint(
         '[yt-dlp] ok with the YouTube account in ${sw.elapsedMilliseconds} ms',
       );

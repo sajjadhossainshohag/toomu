@@ -16,6 +16,7 @@ class VideoCard extends StatelessWidget {
     required this.onTap,
     this.onMore,
     this.onPressStart,
+    this.onPressCancel,
     super.key,
   });
 
@@ -26,7 +27,10 @@ class VideoCard extends StatelessWidget {
 
   /// ⋮: Download, Share, Copy link.
   final VoidCallback? onMore;
+
+  /// A finger rests on the card (likely a tap): start looking the video up. [onPressCancel]: it scrolled instead.
   final VoidCallback? onPressStart;
+  final VoidCallback? onPressCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -135,6 +139,6 @@ class VideoCard extends StatelessWidget {
         ),
       ),
     );
-    return onPressStart == null ? card : PressStart(onStart: onPressStart!, child: card);
+    return onPressStart == null ? card : PressStart(onStart: onPressStart!, onCancel: onPressCancel, child: card);
   }
 }

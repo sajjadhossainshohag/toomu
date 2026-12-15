@@ -6,6 +6,7 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'app/core/theme/app_theme.dart';
 import 'app/core/utils/device_profile.dart';
 import 'app/core/utils/host_os.dart';
+import 'app/core/utils/startup_timing.dart';
 import 'app/core/values/app_constants.dart';
 import 'app/routes/app_pages.dart';
 import 'app/services/app_services.dart';
@@ -14,15 +15,16 @@ import 'app/services/storage_service.dart';
 import 'app/widgets/floating_video.dart';
 
 Future<void> main() async {
+  StartupTiming.mainStarted();
   WidgetsFlutterBinding.ensureInitialized();
   if (HostOs.usesMediaKitAudio) JustAudioMediaKit.ensureInitialized(windows: true);
-  await Future.wait([
+  await StartupTiming.time('storage', () => Future.wait([
     // The app's screens are designed for portrait; the video player rotates
     // itself as needed and restores this when it closes.
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
     StorageService.init(),
     DeviceProfile.init(),
-  ]);
+  ]));
   if (DeviceProfile.lowEnd) {
     PaintingBinding.instance.imageCache
       ..maximumSizeBytes = 40 << 20
@@ -33,6 +35,7 @@ Future<void> main() async {
   await AppServices.init();
 
   runApp(const ToomuApp());
+  StartupTiming.logFirstFrame();
 }
 
 class ToomuApp extends StatelessWidget {

@@ -7,7 +7,8 @@ import 'package:flutter/services.dart';
 import '../../services/download_service.dart';
 import '../models/track.dart';
 
-Future<List<Map<String, dynamic>>> appFolderItems(String sub) {
+Future<List<Map<String, dynamic>>> appFolderItems(String sub) async {
+  await DownloadService.to.ready; // the folder is known after start-up
   final path = '${DownloadService.to.downloadRoot}/$sub';
   return Isolate.run(() => folderItems(path, sub));
 }

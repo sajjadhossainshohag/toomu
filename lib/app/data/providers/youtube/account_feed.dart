@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../../../core/utils/error_text.dart';
+import '../../../core/utils/json_off_thread.dart';
 import '../youtube_provider.dart';
 
 /// One of the signed-in account's home categories (YouTube's chip bar:
@@ -84,7 +85,7 @@ class AccountFeed {
   // YouTube's history only has what was reported as played: the same report youtube.com (and yt-dlp's
   // --mark-watched) sends, the player's "videostats playback" URL with a fresh client playback nonce.
   Future<void> markWatched(String videoId) async {
-    final player = jsonDecode(
+    final player = await decodeJsonOffThread(
       await _post(
         'player',
         playerRequest(videoId, await _signatureTimestamp()),

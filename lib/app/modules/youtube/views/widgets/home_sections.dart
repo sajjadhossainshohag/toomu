@@ -237,6 +237,8 @@ class SearchSuggestionsList extends StatelessWidget {
                     FocusManager.instance.primaryFocus?.unfocus();
                     yt.watchFromCard(v);
                   },
+                  onPressStart: () => yt.prefetch(v),
+                  onPressCancel: () => yt.cancelPrefetch(v),
                 ),
             ],
           ],

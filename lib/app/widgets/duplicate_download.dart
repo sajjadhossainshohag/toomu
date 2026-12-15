@@ -13,6 +13,8 @@ import 'option_sheet.dart';
 Future<bool> confirmNewDownload({String videoId = '', String? url, String? title, DownloadKind? kind}) async {
   final DownloadTask? dup;
   try {
+    // A link shared right at start-up: compared with the whole list, not the part loaded so far.
+    await DownloadService.to.ready.timeout(const Duration(seconds: 5));
     dup = DownloadService.to.findDuplicate(videoId: videoId, url: url, title: title, kind: kind);
   } catch (_) {
     return true; // never block a download on the check

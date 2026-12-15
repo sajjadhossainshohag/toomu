@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/utils/json_off_thread.dart';
 import '../data/models/tiktok_item.dart';
 
 /// TikTok links → downloads (no watermark; yt-dlp does the download). The
@@ -52,7 +53,8 @@ abstract class TiktokService {
           .transform(utf8.decoder)
           .join()
           .timeout(const Duration(seconds: 15));
-      final item = parseVideoPage(html);
+      // The page is ~0.3-1 MB with its data as JSON: read off the UI thread.
+      final item = await parseOffThread(html, parseVideoPage);
       blocked = isFirewallPage(html);
       debugPrint(
         '[TikTok] link → ${res.statusCode} ${_short(finalUrl)}: '

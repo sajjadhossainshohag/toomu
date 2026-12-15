@@ -12,10 +12,12 @@ import 'package:get/get.dart' hide Response;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/utils/error_text.dart';
+import '../core/utils/folder_scan.dart';
 import '../core/utils/formatters.dart';
 import '../core/utils/host_os.dart';
 import '../core/utils/media_manifest.dart';
 import '../core/utils/speed_meter.dart';
+import '../core/utils/startup_timing.dart';
 import '../core/utils/subtitles.dart';
 import '../core/values/app_constants.dart';
 import '../data/models/download_task.dart';
@@ -130,37 +132,86 @@ class DownloadService extends GetxService {
   static const _notify = MethodChannel('toomu/download_notify');
   Timer? _notifyTimer;
 
-  Future<DownloadService> init() async {
-    final root = await resolveRootDir();
-    await _useRoot(root);
-    if (Platform.isAndroid) {
-      // Same storage as the finished files: yt-dlp's last step is then a rename, not a full copy.
-      try {
-        final work = await Directory('${root.path}/.work').create(recursive: true);
-        await File('${work.path}/.nomedia').create();
-        _workRoot = work.path;
-      } catch (e) {
-        debugPrint('[Download] work folder stays in the app cache: $e');
-      }
-    }
+  DownloadService({Future<StorageService> Function()? openStore}) : _openStore = openStore;
 
-    final saved = _repo.load();
-    tasks.assignAll(saved);
-    // An app updated from a version without the restore keeps its own list, even an emptied one: files the user
-    // took off it stay off. Only a new install (no list saved at all) looks for files left by an earlier one.
-    // false = still to do (kept until the files can be read, across restarts and new downloads).
-    if (StorageService.downloads.read<bool>(libraryRestoredKey) == null) {
-      final hadList = StorageService.downloads.read<Object>(AppConstants.kDownloadTasks) != null;
-      await StorageService.downloads.write(libraryRestoredKey, hadList);
-    }
-    if (saved.any((t) => t.error.value == networkWaitText)) _watchNetwork();
-    for (final t in saved) {
-      // Anything interrupted by an app kill becomes paused; user resumes.
-      if (t.status.value == DownloadStatus.running ||
-          t.status.value == DownloadStatus.queued) {
-        t.status.value = DownloadStatus.paused;
+  /// Opens the downloads box (its file is read and decoded here) after the first frame; null: it is open already.
+  final Future<StorageService> Function()? _openStore;
+
+  /// Completes once the saved list is loaded and the download folders are known. Everything that needs either
+  /// waits for it (adding a download, the library restore, cleanup); the first screen doesn't.
+  Future<void> ready = Future.value();
+
+  /// The saved list is in [tasks]: saving now can't overwrite it with a partial one.
+  bool _loaded = true;
+  bool get loaded => _loaded;
+
+  /// The saved list was read: false when it couldn't be (then it is never written over).
+  bool _listLoaded = true;
+
+  /// Sets the service up without waiting for the disk: the list and the folders load in the background, after
+  /// [after] (the first frame) so they don't hold the first screen back; see [ready].
+  DownloadService init({Future<void>? after}) {
+    _loaded = false;
+    _listLoaded = false;
+    ready = _load(after);
+    ever(SettingsService.to.maxConcurrentDownloads, (_) => _pump());
+    // After a reinstall Android shows the old files only once the media permission is granted again.
+    ever(PermissionService.to.mediaGrants, (_) {
+      FolderScans.forget(); // listings made before the grant may miss files it now shows
+      restoreLibrary();
+    });
+    _notify.setMethodCallHandler((call) async {
+      if (call.method == 'action' && call.arguments is String) {
+        await ready;
+        _onNotificationAction(call.arguments as String);
       }
+    });
+    return this;
+  }
+
+  Future<void> _load(Future<void>? after) async {
+    try {
+      if (after != null) await after;
+      final sw = Stopwatch()..start();
+      if (_openStore != null) await _openStore();
+
+      // The list first: it doesn't need the folders, and folders that can't be made now must not cost it.
+      final saved = _repo.load();
+      // Nothing is added before this (adding waits for [ready]); kept anyway, never twice.
+      final early = tasks.toList();
+      final ids = {for (final t in early) t.id};
+      tasks.assignAll([...early, ...saved.where((t) => !ids.contains(t.id))]);
+      _listLoaded = true;
+      for (final t in saved) {
+        // Anything interrupted by an app kill becomes paused; user resumes.
+        if (t.status.value == DownloadStatus.running ||
+            t.status.value == DownloadStatus.queued) {
+          t.status.value = DownloadStatus.paused;
+        }
+      }
+      // An app updated from a version without the restore keeps its own list, even an emptied one: files the user
+      // took off it stay off. Only a new install (no list saved at all) looks for files left by an earlier one.
+      // false = still to do (kept until the files can be read, across restarts and new downloads).
+      if (StorageService.downloads.read<bool>(libraryRestoredKey) == null) {
+        final hadList = StorageService.downloads.read<Object>(AppConstants.kDownloadTasks) != null;
+        await StorageService.downloads.write(libraryRestoredKey, hadList);
+      }
+      try {
+        await _useFolders();
+      } catch (e) {
+        // Tried again by the next download (_storageReady).
+        debugPrint('[Downloads] download folder unavailable: $e');
+      }
+      // After the folders: a resumed yt-dlp download looks for its partial data in the work folder.
+      if (saved.any((t) => t.error.value == networkWaitText)) _watchNetwork();
+      StartupTiming.step('downloads list (${saved.length})', sw.elapsed);
+    } catch (e) {
+      debugPrint('[Downloads] loading the list failed: $e');
+    } finally {
+      _loaded = true;
     }
+    // Without the saved list, files of its downloads would look like leftovers, and restored ones like new.
+    if (!_listLoaded || !_hasRoot) return;
     // Work folders live under yt-dlp's temp root, known once it's started.
     unawaited(
       YtDlpService.to.whenReady
@@ -174,20 +225,27 @@ class DownloadService extends GetxService {
           })
           .catchError((Object _) => 0),
     );
-
-    ever(SettingsService.to.maxConcurrentDownloads, (_) => _pump());
     unawaited(restoreLibrary());
-    // After a reinstall Android shows the old files only once the media permission is granted again.
-    ever(PermissionService.to.mediaGrants, (_) => restoreLibrary());
-    _notify.setMethodCallHandler((call) async {
-      if (call.method == 'action' && call.arguments is String) {
-        _onNotificationAction(call.arguments as String);
-      }
-    });
-    return this;
   }
 
-  String get downloadRoot => _videoDir.parent.path;
+  Future<void> _useFolders() async {
+    final root = await resolveRootDir();
+    await _useRoot(root);
+    if (Platform.isAndroid && _workRoot.isEmpty) {
+      // Same storage as the finished files: yt-dlp's last step is then a rename, not a full copy.
+      try {
+        final work = await Directory('${root.path}/.work').create(recursive: true);
+        await File('${work.path}/.nomedia').create();
+        _workRoot = work.path;
+      } catch (e) {
+        debugPrint('[Download] work folder stays in the app cache: $e');
+      }
+    }
+  }
+
+  /// The download folder; empty until [ready].
+  String get downloadRoot => _hasRoot ? _videoDir.parent.path : '';
+  bool _hasRoot = false;
 
   /// true once the files already in the download folders were added to the list (or found to be none), or for an
   /// app updated from a version before this; false while a new install still has to look.
@@ -199,6 +257,8 @@ class DownloadService extends GetxService {
   Future<int> restoreLibrary() => _restoring ??= _restoreLibrary().whenComplete(() => _restoring = null);
 
   Future<int> _restoreLibrary() async {
+    await ready;
+    if (!_listLoaded || !_hasRoot) return 0;
     final store = StorageService.downloads;
     if (store.read<bool>(libraryRestoredKey) == true) return 0;
     try {
@@ -207,6 +267,8 @@ class DownloadService extends GetxService {
         _audioDir.path: DownloadKind.audio,
         _filesDir.path: DownloadKind.file,
       };
+      // Listed afresh every time: a media grant shows Toomu more of a folder without changing the folder, so a
+      // listing kept from before the grant (FolderScans) would still hide the earlier install's files.
       final found = await Isolate.run(() => findLibraryFiles(dirs));
       final known = {for (final t in tasks) t.filePath};
       final fresh = [for (final f in found) if (!known.contains(f.path)) f];
@@ -229,26 +291,29 @@ class DownloadService extends GetxService {
   /// never hidden, partial or subtitle files.
   @visibleForTesting
   static List<({String path, DownloadKind kind, int size, DateTime modified})> findLibraryFiles(
-    Map<String, DownloadKind> dirs,
-  ) {
+    Map<String, DownloadKind> dirs, [
+    FolderScan? scan,
+  ]) {
     const skip = {'part', 'ytdl', 'aria2', 'srt', 'vtt', 'ass', 'ssa', 'lrc', 'tmp', 'temp'};
     final out = <({String path, DownloadKind kind, int size, DateTime modified})>[];
+    scan ??= FolderScan();
     for (final MapEntry(key: dir, value: folderKind) in dirs.entries) {
-      final d = Directory(dir);
-      if (!d.existsSync()) continue;
-      for (final e in d.listSync(followLinks: false).whereType<File>()) {
-        final name = e.uri.pathSegments.last;
+      final d = scan.folder(dir);
+      if (d == null) continue;
+      for (final MapEntry(key: name, value: f) in d.files.entries) {
         if (name.startsWith('.')) continue;
         final dot = name.lastIndexOf('.');
         final ext = dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
         if (skip.contains(ext) || name.contains('.part')) continue;
         final kind = _kindOf(ext);
         if (folderKind != DownloadKind.file && kind != folderKind) continue;
-        try {
-          final st = e.statSync();
-          if (st.size <= 0) continue;
-          out.add((path: e.path, kind: kind, size: st.size, modified: st.modified));
-        } catch (_) {}
+        if (f.size <= 0) continue;
+        out.add((
+          path: '$dir${Platform.pathSeparator}$name',
+          kind: kind,
+          size: f.size,
+          modified: DateTime.fromMillisecondsSinceEpoch(f.modified),
+        ));
       }
     }
     out.sort((a, b) => b.modified.compareTo(a.modified));
@@ -289,9 +354,13 @@ class DownloadService extends GetxService {
     _videoDir = await Directory('${root.path}/Video').create(recursive: true);
     _audioDir = await Directory('${root.path}/Audio').create(recursive: true);
     _filesDir = await Directory('${root.path}/Files').create(recursive: true);
+    _hasRoot = true;
   }
 
   Future<void> _storageReady() async {
+    await ready;
+    // The folders couldn't be made at start-up: again now (throws if they still can't).
+    if (!_hasRoot) await _useFolders();
     final granted = await PermissionService.to.requestStorageWrite();
     // Android 7–9: without the permission at start-up the files went to the
     // app's private folder; once granted, new downloads use Download/Toomu.
@@ -707,6 +776,7 @@ class DownloadService extends GetxService {
     Iterable<DownloadTask> list, {
     required bool deleteFiles,
   }) async {
+    await ready;
     var freed = 0;
     for (final task in list.toList()) {
       if (_running.containsKey(task.id)) {
@@ -735,6 +805,7 @@ class DownloadService extends GetxService {
 
   /// A downloaded file was deleted elsewhere (e.g. from Music): drop its row.
   Future<void> forgetFile(String path) async {
+    await ready;
     final gone = tasks.where((t) => t.filePath == path).toList();
     if (gone.isNotEmpty) await removeMany(gone, deleteFiles: false);
   }
@@ -744,6 +815,7 @@ class DownloadService extends GetxService {
 
   /// Size of finished files that still exist on disk.
   Future<int> completedBytesOnDisk() async {
+    await ready;
     final stats = await Future.wait(completed.map((t) => FileStat.stat(t.filePath)));
     return stats.fold<int>(0, (sum, s) => sum + (s.type == FileSystemEntityType.notFound ? 0 : s.size));
   }
@@ -754,6 +826,8 @@ class DownloadService extends GetxService {
   /// Deletes leftover temp files/folders that no download in the list owns
   /// any more. Partial data of paused/failed downloads is kept for resume.
   Future<int> cleanTemporaryFiles() async {
+    await ready;
+    if (!_listLoaded || !_hasRoot) return 0; // without the list every partial file would look unowned
     final stale = await _staleTempPaths();
     if (stale.isEmpty) return 0;
     return Isolate.run(() => stale.fold<int>(0, (freed, p) => freed + _deleteSync(p)));
@@ -761,13 +835,17 @@ class DownloadService extends GetxService {
 
   /// Bytes [cleanTemporaryFiles] would free.
   Future<int> leftoverTempBytes() async {
+    await ready;
+    if (!_listLoaded || !_hasRoot) return 0;
     final stale = await _staleTempPaths();
     return Isolate.run(() => stale.fold<int>(0, (sum, p) => sum + _sizeOf(p)));
   }
 
-  /// Folders the finished downloads are in: Video, Audio and Files.
-  ({String video, String audio, String files}) get folders =>
-      (video: _videoDir.path, audio: _audioDir.path, files: _filesDir.path);
+  /// Folders the finished downloads are in: Video, Audio and Files; empty while unknown (before [ready], or
+  /// when they couldn't be made).
+  ({String video, String audio, String files}) get folders => _hasRoot
+      ? (video: _videoDir.path, audio: _audioDir.path, files: _filesDir.path)
+      : (video: '', audio: '', files: '');
 
   /// Partial data kept for unfinished downloads (paused, failed, waiting), for resuming.
   int get unfinishedBytes => tasks
@@ -2095,6 +2173,10 @@ class DownloadService extends GetxService {
 
   // Files stay on disk; only the oldest finished entries leave the list.
   Future<void> _persist() {
+    // Before the saved list is in, saving would write over it with a shorter one.
+    if (!_loaded) return ready.then((_) => _persist());
+    // The saved list couldn't be read: it stays as it is rather than being replaced by this session's.
+    if (!_listLoaded) return Future.value();
     final old = tasks.where((t) => t.status.value == DownloadStatus.completed).skip(_keepFinished).toSet();
     if (old.isNotEmpty) tasks.removeWhere(old.contains);
     return _repo.save(tasks);

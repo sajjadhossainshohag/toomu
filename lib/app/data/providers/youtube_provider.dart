@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import '../../core/utils/json_off_thread.dart';
+import '../../core/utils/prefetch_cache.dart';
 import '../../core/utils/youtube_loudness.dart';
 import '../../core/utils/chapters.dart';
 import '../../core/utils/subtitles.dart';
@@ -164,7 +166,8 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     final html = await _http.getString(
       'https://www.youtube.com/channel/${id.value}/videos?view=0&sort=$code&flow=grid',
     );
-    final data = initialData(html);
+    // ~1 MB of page: read off the UI thread.
+    final data = await parseOffThread(html, initialData);
     final channel =
         ((data['metadata'] as Map?)?['channelMetadataRenderer']
                 as Map?)?['title']
@@ -505,36 +508,88 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   /// for the download sheet's list, "Watch" and "Play audio". Each client's
   /// links are test-fetched before use. Null when no client works.
   Future<FastLinks?> fastLinks(String videoId, {Duration? duration}) {
-    final cached = _fastCache[videoId];
-    if (cached != null &&
-        DateTime.now().difference(cached.at) < const Duration(minutes: 30)) {
-      return Future.value(cached.links);
-    }
-    return _fastInFlight[videoId] ??= _fastLookup(videoId, duration)
-        .then((links) {
-          if (links != null) {
-            _fastCache[videoId] = (at: DateTime.now(), links: links);
-            if (_fastCache.length > 30) {
-              _fastCache.remove(_fastCache.keys.first);
-            }
-          }
-          return links;
-        })
+    final cached = _cachedLinks(videoId);
+    if (cached != null) return Future.value(cached);
+    // Started when the finger touched the card: the tap joins it.
+    final pressed = _pressed.take(videoId);
+    if (pressed != null) return pressed;
+    return _fastInFlight[videoId] ??= _lookUpAndKeep(videoId, duration, null)
         .whenComplete(() {
           _fastInFlight.remove(videoId);
         });
   }
 
+  // Lookups started by a press on a video card (PressStart), before the finger lifts.
+  // A lookup that found no links isn't kept: the open tries again (the network may be back).
+  static final _pressed = PrefetchCache<String, FastLinks?>(keep: (links) => links != null);
+
+  /// A finger is on [videoId]'s card: its fast lookup starts now, so the tap finds it done or under way
+  /// (the press gives it ~0.1-0.3 s). Nothing new when one is cached or running.
+  void prefetch(String videoId, {Duration? duration}) {
+    if (_cachedLinks(videoId) != null || _fastInFlight.containsKey(videoId)) return;
+    _pressed
+        .prefetch(videoId, (signal) => _lookUpAndKeep(videoId, duration, signal))
+        .ignore();
+  }
+
+  /// The press became a scroll: the lookup stops at its next step unless a tap already took it.
+  void cancelPrefetch(String videoId) => _pressed.cancel(videoId);
+
+  /// Replaces the network lookup in tests.
+  @visibleForTesting
+  static Future<FastLinks?> Function(String videoId, PrefetchSignal? signal)? lookUpForTest;
+
+  @visibleForTesting
+  static void forgetFastLookups() {
+    _fastCache.clear();
+    _fastInFlight.clear();
+    _pressed.clear();
+  }
+
+  static FastLinks? _cachedLinks(String videoId) {
+    final cached = _fastCache[videoId];
+    return cached != null &&
+            DateTime.now().difference(cached.at) < const Duration(minutes: 30)
+        ? cached.links
+        : null;
+  }
+
+  Future<FastLinks?> _lookUpAndKeep(
+    String videoId,
+    Duration? duration,
+    PrefetchSignal? signal,
+  ) => (lookUpForTest?.call(videoId, signal) ?? _fastLookup(videoId, duration, signal)).then((links) {
+    if (links != null) {
+      _fastCache[videoId] = (at: DateTime.now(), links: links);
+      if (_fastCache.length > 30) {
+        _fastCache.remove(_fastCache.keys.first);
+      }
+    }
+    return links;
+  });
+
   /// The sheet's quality list (metadata only).
   Future<YtInfo?> quickInfo(String videoId, {Duration? duration}) =>
       fastLinks(videoId, duration: duration).then((l) => l?.info);
 
-  Future<FastLinks?> _fastLookup(String videoId, Duration? duration) async {
+  Future<FastLinks?> _fastLookup(
+    String videoId,
+    Duration? duration, [
+    PrefetchSignal? signal,
+  ]) async {
     final sw = Stopwatch()..start();
+    // A cancelled press stops before its next request (the one under way can't be taken back).
+    bool dropped() {
+      if (signal?.cancelled != true) return false;
+      debugPrint('[YouTube] fast lookup for a press that became a scroll: stopped');
+      return true;
+    }
+
     // visionOS: whole files. Android: only about the first minute without a
     // PO token (Nov 2026) — still good for an instant start; the stream
     // proxy carries on with yt-dlp's links.
     for (final name in ['visionos', 'android_sdkless', 'android']) {
+      if (dropped()) return null;
       try {
         final YoutubeApiClient client;
         if (name == 'visionos') {
@@ -579,6 +634,7 @@ class YoutubeProvider implements WatchSource, ChannelSource {
             YoutubeStream.qualities(info).firstOrNull?.videoUri ??
             info.bestAudio?.url;
         if (test == null) continue;
+        if (dropped()) return null;
         // A link that serves the end of its file is a whole-file link
         // (Grayjay's check); one that only serves the start is not.
         final full = await serves(test, headers, tail: true);
@@ -713,7 +769,10 @@ class YoutubeHttp extends YoutubeHttpClient {
     if (!'$url'.contains('/youtubei/v1/player')) return text;
     // How loud the video is: the player turns it down to YouTube's level.
     if (body?['videoId'] case final String id) YoutubeLoudness.remember(id, text);
-    return withoutManifests(text);
+    // Most answers have no manifest links: returned as they are, without starting an isolate.
+    if (!text.contains('ManifestUrl')) return text;
+    // A player answer is 0.1-0.5 MB: its decode and re-encode run off the UI thread.
+    return parseOffThread(text, withoutManifests);
   }
 
   @visibleForTesting
