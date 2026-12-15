@@ -24,6 +24,7 @@ flutter build windows --release                   # Windows x64 (needs a Windows
 - The Gradle `merge*NativeLibs` tasks run `tool/trim_ytdlp_bundles.py` (needs `python3`; skipped with a warning if missing) to strip unused files from yt-dlp's bundled Python/FFmpeg archives.
 - Debug builds package only `arm64-v8a` (add `x86_64` in `android/app/build.gradle.kts` for Intel emulators).
 - `media_kit_video` is vendored in `third_party/media_kit_video` (pubspec `dependency_overrides`), patched so `onDetachedFromEngine` releases its video surfaces (otherwise mpv's next frame crashes on the detached engine); when upgrading it, copy the new version there and re-apply `disposeAll()`.
+- `youtube_explode_dart` 3.1.0 is vendored in `third_party/youtube_explode_dart` the same way, patched so its search and channel-about parsers cast text runs (`viewCountText/runs`, …, typed `dynamic`) to `Map` before calling its `getT` extension: an extension method on a `dynamic` receiver compiles but throws NoSuchMethodError at run time (Shorts and live results failed whole search pages); when upgrading, check those spots again (`avoid_dynamic_calls` finds them).
 
 ## Releases
 
