@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -86,6 +87,31 @@ void main() {
     await s.ready;
     expect((h.downloads.read<List>(AppConstants.kDownloadTasks) ?? const []).length, 2);
     expect(s.tasks.map((t) => t.id), ['a', 'b']);
+  });
+
+  test('a download folder that cannot be made at start-up does not cost the saved list', () async {
+    await h.downloads.write(AppConstants.kDownloadTasks, [saved('a').toJson(), saved('b').toJson()]);
+    // The folder is unavailable for now (a file in its place stands for storage that can't be written).
+    await Directory(h.root).delete(recursive: true);
+    await File(h.root).writeAsString('x');
+    final s = startBeforeFirstFrame(Completer<void>()..complete());
+    await s.ready;
+    expect(s.tasks.map((t) => t.id), ['a', 'b'], reason: 'the list does not need the folders');
+
+    // Once the folder can be made, the next download makes it and the list keeps everything.
+    await File(h.root).delete();
+    final added = await s.saveBytes(bytes: [1, 2, 3], fileName: 'note.txt');
+    final stored = (h.downloads.read<List>(AppConstants.kDownloadTasks) ?? const []).cast<Map>();
+    expect(stored.map((t) => t['id']), unorderedEquals(['a', 'b', added.id]));
+  });
+
+  test('a saved list that cannot be read is not written over', () async {
+    await h.downloads.write(AppConstants.kDownloadTasks, 'from another version');
+    final s = startBeforeFirstFrame(Completer<void>()..complete());
+    await s.ready;
+    await s.saveBytes(bytes: [1, 2, 3], fileName: 'note.txt');
+    await s.clearCompleted();
+    expect(h.downloads.read<Object>(AppConstants.kDownloadTasks), 'from another version');
   });
 
   test('the start-up line says how long the first frame took and what ran before it', () {

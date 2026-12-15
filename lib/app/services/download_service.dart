@@ -145,10 +145,14 @@ class DownloadService extends GetxService {
   bool _loaded = true;
   bool get loaded => _loaded;
 
+  /// The saved list was read: false when it couldn't be (then it is never written over).
+  bool _listLoaded = true;
+
   /// Sets the service up without waiting for the disk: the list and the folders load in the background, after
   /// [after] (the first frame) so they don't hold the first screen back; see [ready].
   DownloadService init({Future<void>? after}) {
     _loaded = false;
+    _listLoaded = false;
     ready = _load(after);
     ever(SettingsService.to.maxConcurrentDownloads, (_) => _pump());
     // After a reinstall Android shows the old files only once the media permission is granted again.
@@ -167,32 +171,14 @@ class DownloadService extends GetxService {
       if (after != null) await after;
       final sw = Stopwatch()..start();
       if (_openStore != null) await _openStore();
-      final root = await resolveRootDir();
-      await _useRoot(root);
-      if (Platform.isAndroid) {
-        // Same storage as the finished files: yt-dlp's last step is then a rename, not a full copy.
-        try {
-          final work = await Directory('${root.path}/.work').create(recursive: true);
-          await File('${work.path}/.nomedia').create();
-          _workRoot = work.path;
-        } catch (e) {
-          debugPrint('[Download] work folder stays in the app cache: $e');
-        }
-      }
 
+      // The list first: it doesn't need the folders, and folders that can't be made now must not cost it.
       final saved = _repo.load();
       // Nothing is added before this (adding waits for [ready]); kept anyway, never twice.
       final early = tasks.toList();
       final ids = {for (final t in early) t.id};
       tasks.assignAll([...early, ...saved.where((t) => !ids.contains(t.id))]);
-      // An app updated from a version without the restore keeps its own list, even an emptied one: files the user
-      // took off it stay off. Only a new install (no list saved at all) looks for files left by an earlier one.
-      // false = still to do (kept until the files can be read, across restarts and new downloads).
-      if (StorageService.downloads.read<bool>(libraryRestoredKey) == null) {
-        final hadList = StorageService.downloads.read<Object>(AppConstants.kDownloadTasks) != null;
-        await StorageService.downloads.write(libraryRestoredKey, hadList);
-      }
-      if (saved.any((t) => t.error.value == networkWaitText)) _watchNetwork();
+      _listLoaded = true;
       for (final t in saved) {
         // Anything interrupted by an app kill becomes paused; user resumes.
         if (t.status.value == DownloadStatus.running ||
@@ -200,12 +186,29 @@ class DownloadService extends GetxService {
           t.status.value = DownloadStatus.paused;
         }
       }
+      // An app updated from a version without the restore keeps its own list, even an emptied one: files the user
+      // took off it stay off. Only a new install (no list saved at all) looks for files left by an earlier one.
+      // false = still to do (kept until the files can be read, across restarts and new downloads).
+      if (StorageService.downloads.read<bool>(libraryRestoredKey) == null) {
+        final hadList = StorageService.downloads.read<Object>(AppConstants.kDownloadTasks) != null;
+        await StorageService.downloads.write(libraryRestoredKey, hadList);
+      }
+      try {
+        await _useFolders();
+      } catch (e) {
+        // Tried again by the next download (_storageReady).
+        debugPrint('[Downloads] download folder unavailable: $e');
+      }
+      // After the folders: a resumed yt-dlp download looks for its partial data in the work folder.
+      if (saved.any((t) => t.error.value == networkWaitText)) _watchNetwork();
       StartupTiming.step('downloads list (${saved.length})', sw.elapsed);
     } catch (e) {
       debugPrint('[Downloads] loading the list failed: $e');
     } finally {
       _loaded = true;
     }
+    // Without the saved list, files of its downloads would look like leftovers, and restored ones like new.
+    if (!_listLoaded || !_hasRoot) return;
     // Work folders live under yt-dlp's temp root, known once it's started.
     unawaited(
       YtDlpService.to.whenReady
@@ -220,6 +223,21 @@ class DownloadService extends GetxService {
           .catchError((Object _) => 0),
     );
     unawaited(restoreLibrary());
+  }
+
+  Future<void> _useFolders() async {
+    final root = await resolveRootDir();
+    await _useRoot(root);
+    if (Platform.isAndroid && _workRoot.isEmpty) {
+      // Same storage as the finished files: yt-dlp's last step is then a rename, not a full copy.
+      try {
+        final work = await Directory('${root.path}/.work').create(recursive: true);
+        await File('${work.path}/.nomedia').create();
+        _workRoot = work.path;
+      } catch (e) {
+        debugPrint('[Download] work folder stays in the app cache: $e');
+      }
+    }
   }
 
   /// The download folder; empty until [ready].
@@ -237,6 +255,7 @@ class DownloadService extends GetxService {
 
   Future<int> _restoreLibrary() async {
     await ready;
+    if (!_listLoaded || !_hasRoot) return 0;
     final store = StorageService.downloads;
     if (store.read<bool>(libraryRestoredKey) == true) return 0;
     try {
@@ -336,6 +355,8 @@ class DownloadService extends GetxService {
 
   Future<void> _storageReady() async {
     await ready;
+    // The folders couldn't be made at start-up: again now (throws if they still can't).
+    if (!_hasRoot) await _useFolders();
     final granted = await PermissionService.to.requestStorageWrite();
     // Android 7–9: without the permission at start-up the files went to the
     // app's private folder; once granted, new downloads use Download/Toomu.
@@ -802,6 +823,7 @@ class DownloadService extends GetxService {
   /// any more. Partial data of paused/failed downloads is kept for resume.
   Future<int> cleanTemporaryFiles() async {
     await ready;
+    if (!_listLoaded || !_hasRoot) return 0; // without the list every partial file would look unowned
     final stale = await _staleTempPaths();
     if (stale.isEmpty) return 0;
     return Isolate.run(() => stale.fold<int>(0, (freed, p) => freed + _deleteSync(p)));
@@ -810,6 +832,7 @@ class DownloadService extends GetxService {
   /// Bytes [cleanTemporaryFiles] would free.
   Future<int> leftoverTempBytes() async {
     await ready;
+    if (!_listLoaded || !_hasRoot) return 0;
     final stale = await _staleTempPaths();
     return Isolate.run(() => stale.fold<int>(0, (sum, p) => sum + _sizeOf(p)));
   }
@@ -2146,6 +2169,8 @@ class DownloadService extends GetxService {
   Future<void> _persist() {
     // Before the saved list is in, saving would write over it with a shorter one.
     if (!_loaded) return ready.then((_) => _persist());
+    // The saved list couldn't be read: it stays as it is rather than being replaced by this session's.
+    if (!_listLoaded) return Future.value();
     final old = tasks.where((t) => t.status.value == DownloadStatus.completed).skip(_keepFinished).toSet();
     if (old.isNotEmpty) tasks.removeWhere(old.contains);
     return _repo.save(tasks);

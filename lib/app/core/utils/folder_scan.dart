@@ -34,6 +34,9 @@ class FolderScan {
   /// Folders actually listed by this scan (the rest came from [known]).
   int listed = 0;
 
+  /// Folders this scan checked (listed or found unchanged): only their files' sizes are current.
+  final _checked = <String>{};
+
   /// [path]'s snapshot, listed again only when it may have changed; null when it isn't a folder.
   FolderSnapshot? folder(String path) {
     final FileStat st;
@@ -49,6 +52,7 @@ class FolderScan {
     }
     final modified = st.modified.millisecondsSinceEpoch;
     final now = _now();
+    _checked.add(path);
     final k = known[path];
     if (k != null &&
         k.modified == modified &&
@@ -116,11 +120,13 @@ class FolderScan {
     return (bytes: bytes, files: files);
   }
 
-  /// [file]'s size from its folder's snapshot when this scan has it, else null.
+  /// [file]'s size from its folder's snapshot when this scan checked that folder, else null.
   int? sizeOf(String file) {
     final cut = file.lastIndexOf('/');
     if (cut <= 0) return null;
-    return known[file.substring(0, cut)]?.files[file.substring(cut + 1)]?.size;
+    final dir = file.substring(0, cut);
+    if (!_checked.contains(dir)) return null;
+    return known[dir]?.files[file.substring(cut + 1)]?.size;
   }
 }
 

@@ -90,6 +90,15 @@ void main() {
     expect(scan.measureDownloads('${tmp.path}/Missing'), (bytes: 0, files: 0));
   });
 
+  test('a file deleted from a folder this scan did not look at is not shown with its old size', () {
+    file('Old/Movie.mp4', 100);
+    final first = FolderScan(null, later)..measureDownloads('${tmp.path}/Old');
+    File('${tmp.path}/Old/Movie.mp4').deleteSync();
+    // A later look at other folders only: Old's listing is remembered but not checked.
+    final second = again(first)..measureDownloads('${tmp.path}/Video');
+    expect(second.sizeOf('${tmp.path}/Old/Movie.mp4'), isNull);
+  });
+
   test('what one scan saw is kept for the next, on another isolate', () async {
     FolderScans.forget();
     file('a/1.jpg', 10);
