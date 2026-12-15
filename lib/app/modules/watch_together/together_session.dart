@@ -25,7 +25,8 @@ abstract class TogetherPlayer {
   /// what can't be shared (nothing open, a browser stream).
   ({WatchMedia media, String? file})? get shareable;
 
-  /// Fires when another video opens.
+  /// Fires when another video opens, and when the same one opens again in another stream (a quality switch,
+  /// the data saver's, a failed stream's replacement).
   Stream<void> get mediaChanges;
 }
 
@@ -66,6 +67,9 @@ class _Intents {
         }
         onJump(pos);
       }),
+      // A stream opening (even the same video in another quality) stops the player for a moment, at 0, then
+      // plays on where it was, whether or not the player reports the duration gone meanwhile: nobody's doing.
+      player.mediaChanges.listen((_) => quiet(GuestSession.settle)),
     ];
   }
 
@@ -117,7 +121,7 @@ class HostSession {
       room.commands.listen(_apply),
       // Loaded again after a held heartbeat: where it plays now, at once.
       player.positions.listen((_) {
-        if (_held && player.duration != Duration.zero) {
+        if (_held && player.duration != Duration.zero && !_intents._quiet) {
           _held = false;
           _sendState();
         }
@@ -125,7 +129,7 @@ class HostSession {
     ];
     // Not while a file opens (the same video at another quality too): its "paused at 0" would stop everyone.
     _heartbeat = Timer.periodic(heartbeat, (_) {
-      if (player.duration == Duration.zero) {
+      if (player.duration == Duration.zero || _intents._quiet) {
         _held = true;
       } else {
         _sendState();

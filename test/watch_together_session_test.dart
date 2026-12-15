@@ -60,6 +60,19 @@ class FakePlayer implements TogetherPlayer {
     _playing.add(playing = was);
   }
 
+  /// The same video opened again in another stream, as media_kit reports it without a duration change:
+  /// a stop (paused, at 0) and then the stream playing on where it was.
+  Future<void> reopenSameVideo() async {
+    final at = position;
+    _media.add(null);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    _playing.add(playing = false);
+    _positions.add(position = Duration.zero);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    _playing.add(playing = true);
+    _positions.add(position = at);
+  }
+
   void openMedia(WatchMedia m) {
     shareable = (media: m, file: null);
     _media.add(null);
@@ -175,5 +188,26 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(guest.seeks, isNot(contains(Duration.zero)));
     expect(guest.playing, isTrue);
+  });
+
+  test("a friend's quality switch reported without a duration change doesn't pause the room or send everyone back", () async {
+    final (host, guest, _) = await together();
+    await until(() => guest.playing && guest.seeks.isNotEmpty, 'the friend catches up');
+    await Future<void>.delayed(GuestSession.settle * 2);
+    await guest.reopenSameVideo();
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(host.seeks.where((s) => s < const Duration(minutes: 1)), isEmpty,
+        reason: 'the stream starting over at 0 is not the friend seeking');
+    expect(host.playing, isTrue, reason: 'the stream stopping for a moment is not the friend pausing');
+  });
+
+  test("the host's quality switch reported without a duration change doesn't send the friends back", () async {
+    final (host, guest, _) = await together();
+    await until(() => guest.playing && guest.seeks.isNotEmpty, 'the friend catches up');
+    await Future<void>.delayed(GuestSession.settle * 2);
+    final before = guest.seeks.length;
+    await host.reopenSameVideo();
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(guest.seeks.skip(before).where((s) => s < const Duration(minutes: 1)), isEmpty);
   });
 }
