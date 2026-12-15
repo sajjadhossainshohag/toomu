@@ -20,6 +20,7 @@ import '../../../widgets/data_saver_badge.dart';
 import '../controllers/video_playback_controller.dart';
 import 'player_tap_area.dart';
 import 'watch_details.dart';
+import 'watch_panel.dart';
 import '../../../services/watch_together_service.dart';
 import '../../../services/tv_link_service.dart';
 
@@ -47,7 +48,8 @@ class VideoPlayerView extends GetView<VideoPlaybackController> {
         controller.back();
       },
       child: Scaffold(
-        backgroundColor: ColorConstants.black,
+        // See-through: the watch page shows the app around the player while it moves to the corner.
+        backgroundColor: Colors.transparent,
         body: LayoutBuilder(
           builder: (context, constraints) => Obx(() {
             final String? youtubeId = controller.items.isEmpty ? null : controller.current.youtubeId;
@@ -65,44 +67,31 @@ class VideoPlayerView extends GetView<VideoPlaybackController> {
             // The status bar shows over the watch page, like YouTube; full screen hides the bars.
             controller.showSystemBars(watch);
             final content = _player(context, box, watch);
-            if (!watch) return SizedBox.fromSize(size: box, child: content);
-            // The height changes once the video's shape is known: it slides there, like YouTube's.
-            final player = TweenAnimationBuilder<double>(
-              tween: Tween<double>(end: box.height),
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOutCubic,
-              builder: (_, height, child) => SizedBox(width: box.width, height: height, child: child),
-              child: content,
-            );
-            // Built once here, not on each frame of a swipe down: only the offset and the fade follow the finger.
-            final page = Column(
-              children: <Widget>[
-                // The box is at the top: the screen's bottom inset (gesture bar) belongs to the details below.
-                // removeTop too: this context is outside the SafeArea, so its padding still has the cutout,
-                // and the top bar would move down by it a second time.
-                SafeArea(
-                  bottom: false,
-                  child: MediaQuery.removePadding(
-                    context: context,
-                    removeTop: true,
-                    removeBottom: true,
-                    child: player,
-                  ),
-                ),
-                Expanded(
-                  child: _FadeWithPull(child: WatchDetails(key: ValueKey(youtubeId), videoId: youtubeId)),
-                ),
-              ],
-            );
+            if (!watch) {
+              // Full screen: nothing of the app below shows (the route itself lets it, for the watch page).
+              SchedulerBinding.instance.addPostFrameCallback((_) => WatchPanel.setRouteOpaque(context, true));
+              return ColoredBox(
+                color: ColorConstants.black,
+                child: SizedBox.fromSize(size: box, child: content),
+              );
+            }
+            // The box is at the top: the screen's bottom inset (gesture bar) belongs to the details below.
+            // removeTop too: the top bar must not move down by the status bar a second time.
+            final player = MediaQuery.removePadding(context: context, removeTop: true, removeBottom: true, child: content);
+            final details = WatchDetails(key: ValueKey(youtubeId), videoId: youtubeId);
             return AnnotatedRegion<SystemUiOverlayStyle>(
               value: SystemUiOverlayStyle.light,
-              // Swiped down: the page follows the finger, then shrinks into the corner or springs back.
-              child: Obx(
-                () => AnimatedContainer(
-                  duration: controller.dismissDragging ? Duration.zero : const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
-                  transform: Matrix4.translationValues(0, controller.dismissDrag.value, 0),
-                  child: page,
+              // The height changes once the video's shape is known: it slides there, like YouTube's.
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: box.height),
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOutCubic,
+                // Swiped down, back or the chevron: the player shrinks into the corner over the app.
+                builder: (_, height, _) => WatchPanel(
+                  height: height,
+                  top: MediaQuery.paddingOf(context).top,
+                  player: player,
+                  details: details,
                 ),
               ),
             );
@@ -172,16 +161,26 @@ class VideoPlayerView extends GetView<VideoPlaybackController> {
                     onScaleEnd: controller.onScaleEnd,
                   ),
 
-                  const _SkipRipples(),
-                  // With the controls up, the play/pause button is the loader.
+                  // On its way to or from the corner box, the box is too small for them (and they're hidden).
                   Obx(
-                    () => controller.buffering.value && !controller.controlsVisible.value
-                        ? const Center(child: CircularProgressIndicator(color: Colors.white))
-                        : const SizedBox.shrink(),
+                    () => controller.panelMoving.value
+                        ? const SizedBox.shrink()
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              const _SkipRipples(),
+                              // With the controls up, the play/pause button is the loader.
+                              Obx(
+                                () => controller.buffering.value && !controller.controlsVisible.value
+                                    ? const Center(child: CircularProgressIndicator(color: Colors.white))
+                                    : const SizedBox.shrink(),
+                              ),
+                              _Controls(compact: compact),
+                              const _GestureFeedbackCard(),
+                              _ResumedChip(compact: compact),
+                            ],
+                          ),
                   ),
-                  _Controls(compact: compact),
-                  const _GestureFeedbackCard(),
-                  _ResumedChip(compact: compact),
                 ],
               ),
       ),
@@ -197,19 +196,6 @@ class _Zoom extends GetView<VideoPlaybackController> {
 
   @override
   Widget build(BuildContext context) => Obx(() => Transform.scale(scale: controller.zoom.value, child: child));
-}
-
-/// The watch page fades as it is pulled down; the page itself isn't built again.
-class _FadeWithPull extends GetView<VideoPlaybackController> {
-  const _FadeWithPull({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Obx(() {
-    // Always an Opacity (at 1 it paints the page directly): swapping it in and out would rebuild the page.
-    return Opacity(opacity: (1 - controller.dismissDrag.value / 300).clamp(0.0, 1.0), child: child);
-  });
 }
 
 // ------------------------------------------------------------------ controls

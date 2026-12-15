@@ -10,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 
+import '../../../core/utils/device_profile.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/frame_probe.dart';
 import '../../../core/utils/host_os.dart';
@@ -343,6 +344,10 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     if (!HostOs.isWindows) _platform.invokeMethod<void>('updatePip', {'autoEnter': false, 'playing': false});
     // Background play on + playing → the audio continues after leaving the
     // player (notification + mini bar); otherwise the session ends.
+    // Opened from the corner box but not as the watch page (it never took them): not for the next screen.
+    _session
+      ..expandFromCorner = false
+      ..expandGesture = null;
     final keepPlaying = _minimizing || (backgroundPlay.value && playing.value);
     _session.detach(keepPlaying: keepPlaying, minimize: _minimizing, screen: _screenHandler);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -872,21 +877,43 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   /// Back on the watch page shrinks the video into the corner, like YouTube; elsewhere it leaves.
   void back() => watching ? minimize() : exit();
 
+  /// The watch page's panel (VideoPlayerView): moves the player between full and the corner box.
+  PlayerPanel? panel;
+
+  /// The player is on its way to or from the corner box: the controls and chips aren't laid out in the
+  /// shrinking box.
+  final panelMoving = false.obs;
+
+  /// Shrinks the player into the corner box (animated on the watch page; at once with reduce motion).
   void minimize() {
     // Still looking the stream up: there is nothing to keep playing in the corner yet. Private files never go there.
     if (current.uri.isEmpty || _session.private) {
       exit();
       return;
     }
+    final p = panel;
+    if (p == null || !watching || DeviceProfile.reduceMotion) {
+      handOver();
+      return;
+    }
+    controlsVisible.value = false;
+    p.collapse();
+  }
+
+  /// The player is where the corner box will be: the box takes the picture and this screen closes.
+  void handOver() {
+    if (_minimizing) return;
+    if (current.uri.isEmpty || _session.private) {
+      exit();
+      return;
+    }
     _minimizing = true;
-    _session.minimizeFrom = Offset(0, viewTop + dismissDrag.value) & viewSize;
+    exiting.value = true; // the corner box draws the picture from this frame on
+    _session.handOver();
     Get.back();
   }
 
   double viewTop = 0;
-
-  final dismissDrag = 0.0.obs;
-  bool dismissDragging = false;
 
   Future<void> exit() async {
     if (exiting.value) return;
@@ -1180,7 +1207,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   // -------------------------------------------------------------- gestures
 
   _Drag? _drag;
-  Offset _dragStart = Offset.zero;
+  Offset _dragStart = Offset.zero, _dragStartGlobal = Offset.zero;
   double _startZoom = 1, _startBrightness = 0.5, _startVolume = 0.5;
   Duration _startPosition = Duration.zero;
 
@@ -1198,6 +1225,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     if (locked.value) return;
     _drag = d.pointerCount >= 2 ? _Drag.zoom : null;
     _dragStart = d.localFocalPoint;
+    _dragStartGlobal = d.focalPoint;
     _startZoom = zoom.value;
     _startPosition = position.value;
     _startBrightness = _brightness ?? 0.5;
@@ -1219,8 +1247,8 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     }
     switch (_drag!) {
       case _Drag.dismiss:
-        dismissDragging = true;
-        dismissDrag.value = delta.dy < 0 ? 0 : delta.dy;
+        // The box shrinks under the finger: measured on the screen, not in the moving box.
+        panel?.drag(d.focalPoint.dy - _dragStartGlobal.dy);
       case _Drag.zoom:
         zoom.value = (_startZoom * d.scale).clamp(1.0, 4.0);
         _show(Icons.zoom_in_rounded, '${(zoom.value * 100).round()}%');
@@ -1251,11 +1279,11 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   void onScaleEnd(ScaleEndDetails d) {
     if (_drag == _Drag.dismiss) {
-      dismissDragging = false;
-      if (dismissDrag.value > viewSize.height * 0.6 || d.velocity.pixelsPerSecond.dy > 900) {
-        minimize();
+      final p = panel;
+      if (p == null) {
+        if (d.velocity.pixelsPerSecond.dy > 900) minimize();
       } else {
-        dismissDrag.value = 0;
+        p.release(d.velocity.pixelsPerSecond.dy);
       }
     }
     if (_drag == _Drag.seek && seekPreview.value != null) seekTo(seekPreview.value!);
@@ -1327,4 +1355,16 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
 extension on String {
   String ifEmpty(String other) => isEmpty ? other : this;
+}
+
+/// The watch page's player panel, driven by the controller's gestures and back.
+abstract interface class PlayerPanel {
+  /// A finger pulling the player down by [dy] logical pixels since it touched it.
+  void drag(double dy);
+
+  /// The finger let go at [velocity] pixels a second (down positive): into the corner or back to full.
+  void release(double velocity);
+
+  /// Shrink into the corner, then hand over to the corner box (back, the chevron).
+  void collapse();
 }

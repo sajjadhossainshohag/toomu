@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -8,11 +9,15 @@ import '../core/utils/device_profile.dart';
 import '../services/settings_service.dart';
 import '../services/video_session_service.dart';
 
-/// The minimized video in the bottom-right corner over every screen, like YouTube's: tap to go back to it.
+/// What a drag on the corner box does: grow the player back (up), or move the box (any other way).
+enum CornerDrag { expand, move }
+
+/// The minimized video in the bottom-right corner over every screen, like YouTube's: tap or drag it up to go
+/// back to it (the player grows out of the box, WatchPanel), drag it elsewhere to move it.
 class FloatingVideo extends StatefulWidget {
   const FloatingVideo({super.key});
 
-  @visibleForTesting
+  /// Where the box rests (also where the player screen shrinks to).
   static Rect restRect(Size screen, EdgeInsets padding, {required bool left, double? top}) {
     final width = min(screen.width * 0.46, 280.0);
     final height = width * 9 / 16;
@@ -27,6 +32,13 @@ class FloatingVideo extends StatefulWidget {
   static bool landsLeft(Rect dropped, double screenWidth, double velocityX) =>
       velocityX.abs() > 800 ? velocityX < 0 : dropped.center.dx < screenWidth / 2;
 
+  /// Decided once the finger has moved [kTouchSlop]: mostly up (within ~35° of straight up) grows the player.
+  @visibleForTesting
+  static CornerDrag? dragIntent(Offset moved) {
+    if (moved.distance < kTouchSlop) return null;
+    return moved.dy < 0 && moved.dx.abs() < -moved.dy * 0.7 ? CornerDrag.expand : CornerDrag.move;
+  }
+
   /// Which picture widget the corner video is on (a new one after each return to the app).
   @visibleForTesting
   static int surfaceOf(State<FloatingVideo> state) => (state as _FloatingVideoState)._surface;
@@ -40,12 +52,15 @@ class _FloatingVideoState extends State<FloatingVideo> with SingleTickerProvider
   late final AppLifecycleListener _life;
   late final AnimationController _shrink;
   late final Worker _minimizedWatch;
+  /// Where a dropped box glides to its side from.
   Rect? _from;
-  double _fromRadius = 0;
-  bool _snapping = false;
-  bool _left = false;
-  double? _top;
   Rect _shown = Rect.zero;
+  /// The finger's way so far, until it is clear whether it grows the player or moves the box.
+  Offset _moved = Offset.zero;
+  CornerDrag? _intent;
+  /// Growing the player with the finger: the player screen follows this. The box's touch area stays
+  /// (invisible) under the finger until it is let go.
+  PanelGesture? _grow;
   /// Where the finger has it while dragging. Only the box's position listens: a setState per move built the
   /// video and its buttons again on every frame of the drag.
   final _dragged = ValueNotifier<Rect?>(null);
@@ -55,12 +70,11 @@ class _FloatingVideoState extends State<FloatingVideo> with SingleTickerProvider
   void initState() {
     super.initState();
     _shrink = AnimationController(vsync: this, duration: const Duration(milliseconds: 300), value: 1);
+    // The player screen shrank to exactly this box before handing over: the box shows at once, only its
+    // buttons fade in.
     _minimizedWatch = ever(_session.minimized, (bool on) {
-      _snapping = false;
-      _fromRadius = 0;
-      _from = on && !DeviceProfile.reduceMotion ? _session.minimizeFrom : null;
-      _session.minimizeFrom = null;
-      _from == null ? _shrink.value = 1 : _shrink.forward(from: 0);
+      _from = null;
+      on && !DeviceProfile.reduceMotion ? _shrink.forward(from: 0) : _shrink.value = 1;
     });
     // Same rule as the full player: leaving the app pauses, unless background play is on (then audio only).
     _life = AppLifecycleListener(
@@ -95,35 +109,86 @@ class _FloatingVideoState extends State<FloatingVideo> with SingleTickerProvider
     if (dropped == null) return;
     _dragged.value = null;
     setState(() {
-      _left = FloatingVideo.landsLeft(dropped, MediaQuery.sizeOf(context).width, d.velocity.pixelsPerSecond.dx);
-      _top = dropped.top;
+      _session.cornerLeft = FloatingVideo.landsLeft(
+        dropped,
+        MediaQuery.sizeOf(context).width,
+        d.velocity.pixelsPerSecond.dx,
+      );
+      _session.cornerTop = dropped.top;
       _from = DeviceProfile.reduceMotion ? null : dropped;
-      _fromRadius = 12;
-      _snapping = true;
     });
     if (_from != null) _shrink.forward(from: 0);
   }
 
+  void _panStart(DragStartDetails _) {
+    _moved = Offset.zero;
+    _intent = null;
+  }
+
+  void _panUpdate(DragUpdateDetails d) {
+    if (_intent == null) {
+      _moved += d.delta;
+      final intent = FloatingVideo.dragIntent(_moved);
+      if (intent == null) return;
+      _intent = intent;
+      if (intent == CornerDrag.move) {
+        _dragged.value = _shown.shift(_moved);
+      } else if (DeviceProfile.reduceMotion) {
+        _session.reopen();
+      } else {
+        setState(() => _grow = PanelGesture()..move(_moved.dy));
+        _session.reopen(gesture: _grow);
+      }
+      return;
+    }
+    final grow = _grow;
+    if (grow != null) {
+      grow.move(d.delta.dy);
+    } else if (_intent == CornerDrag.move) {
+      _dragged.value = _dragged.value?.shift(d.delta);
+    }
+  }
+
+  void _panEnd(DragEndDetails d) {
+    final grow = _grow;
+    if (grow != null) {
+      setState(() => _grow = null);
+      grow.release(d.velocity.pixelsPerSecond.dy);
+    } else {
+      _drop(d);
+    }
+    _intent = null;
+  }
+
+  void _panCancel() {
+    final grow = _grow;
+    if (grow != null) {
+      setState(() => _grow = null);
+      grow.release(0);
+    }
+    _dragged.value = null;
+    _intent = null;
+  }
+
   @override
   Widget build(BuildContext context) => Obx(() {
-    if (!_session.minimized.value) return const SizedBox.shrink();
+    final shown = _session.minimized.value;
+    if (!shown && _grow == null) return const SizedBox.shrink();
     final media = MediaQuery.of(context);
-    final rest = FloatingVideo.restRect(media.size, media.padding, left: _left, top: _top);
+    final rest = FloatingVideo.restRect(media.size, media.padding, left: _session.cornerLeft, top: _session.cornerTop);
     return AnimatedBuilder(
       animation: Listenable.merge([_shrink, _dragged]),
       builder: (_, child) {
-        final dragged = _dragged.value;
-        final t = Curves.easeOutCubic.transform(_shrink.value);
         final from = _from;
-        _shown = dragged ?? (from == null ? rest : Rect.lerp(from, rest, t)!);
+        _shown = _dragged.value ?? (from == null ? rest : Rect.lerp(from, rest, Curves.easeOutCubic.transform(_shrink.value))!);
         return Positioned.fromRect(
           rect: _shown,
           child: Material(
+            // Growing the player: the screen draws the picture; only this touch area is left under the finger.
+            type: shown ? MaterialType.canvas : MaterialType.transparency,
             color: Colors.black,
-            elevation: 10,
-            borderRadius: BorderRadius.circular(
-              from == null || dragged != null ? 12 : _fromRadius + (12 - _fromRadius) * t,
-            ),
+            elevation: shown ? 10 : 0,
+            borderRadius: shown ? BorderRadius.circular(12) : null,
             clipBehavior: Clip.antiAlias,
             child: child,
           ),
@@ -132,41 +197,47 @@ class _FloatingVideoState extends State<FloatingVideo> with SingleTickerProvider
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          Video(
-            key: ValueKey(_surface),
-            controller: _session.video,
-            controls: NoVideoControls,
-            fill: Colors.black,
-            pauseUponEnteringBackgroundMode: false,
-            resumeUponEnteringForegroundMode: false,
-            subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
-          ),
+          if (shown)
+            Video(
+              key: ValueKey(_surface),
+              controller: _session.video,
+              controls: NoVideoControls,
+              fill: Colors.black,
+              pauseUponEnteringBackgroundMode: false,
+              resumeUponEnteringForegroundMode: false,
+              subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
+            )
+          else
+            const SizedBox.expand(),
           GestureDetector(
+            key: const ValueKey('corner-touch'),
             behavior: HitTestBehavior.opaque,
             onTap: _session.reopen,
-            onPanStart: (_) => _dragged.value = _shown,
-            onPanUpdate: (d) => _dragged.value = _dragged.value?.shift(d.delta),
-            onPanEnd: _drop,
+            onPanStart: _panStart,
+            onPanUpdate: _panUpdate,
+            onPanEnd: _panEnd,
+            onPanCancel: _panCancel,
           ),
-          Align(
-            alignment: Alignment.topRight,
-            child: FadeTransition(
-              opacity: _snapping ? kAlwaysCompleteAnimation : _shrink,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Obx(
-                    () => _Button(
-                      icon: _session.playing.value ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      label: _session.playing.value ? 'Pause' : 'Play',
-                      onTap: _session.player.playOrPause,
+          if (shown)
+            Align(
+              alignment: Alignment.topRight,
+              child: FadeTransition(
+                opacity: _from != null ? kAlwaysCompleteAnimation : _shrink,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Obx(
+                      () => _Button(
+                        icon: _session.playing.value ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                        label: _session.playing.value ? 'Pause' : 'Play',
+                        onTap: _session.player.playOrPause,
+                      ),
                     ),
-                  ),
-                  _Button(icon: Icons.close_rounded, label: 'Close', onTap: _session.stop),
-                ],
+                    _Button(icon: Icons.close_rounded, label: 'Close', onTap: _session.stop),
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     );

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:toomu/app/core/utils/chapters.dart';
+import 'package:toomu/app/core/utils/device_profile.dart';
 import 'package:toomu/app/data/models/video_item.dart';
 import 'package:toomu/app/data/providers/youtube_provider.dart';
 import 'package:toomu/app/modules/home/controllers/home_controller.dart';
@@ -21,6 +22,9 @@ import 'package:toomu/app/services/settings_service.dart';
 import 'package:toomu/app/services/storage_service.dart';
 import 'package:toomu/app/services/video_session_service.dart';
 import 'package:toomu/app/services/youtube_account_service.dart';
+import 'package:toomu/app/widgets/floating_video.dart';
+import 'package:toomu/app/modules/video_player/views/player_tap_area.dart';
+import 'package:toomu/app/modules/video_player/views/watch_panel.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import 'support/temp_storage.dart';
@@ -58,6 +62,7 @@ class _Source implements WatchSource {
 }
 
 var _source = _Source();
+Rect Function()? handedAtForTest;
 final _uiModes = <Object?>[];
 
 class _Yt extends YoutubeController {
@@ -92,8 +97,20 @@ class _Playback extends VideoPlaybackController {
   @override
   Future<void> load(VideoPlaylist args) async => loaded.add(args.items[args.index].remoteKey);
 
+  /// The real minimize (the animation into the corner) instead of only noting it.
+  var realMinimize = false;
+
   @override
-  void minimize() => left.add('minimize');
+  void minimize() => realMinimize ? super.minimize() : left.add('minimize');
+
+  /// Where the player was when it was handed to the corner box.
+  Rect? handedAt;
+
+  @override
+  void handOver() {
+    left.add('handOver');
+    handedAt = handedAtForTest?.call();
+  }
 
   @override
   Future<void> exit() async => left.add('exit');
@@ -114,7 +131,8 @@ void main() {
   setUpAll(() async => dir = await useTempStorageDir());
   tearDownAll(() => deleteTempStorageDir(dir));
 
-  Future<List<Object?>> open(WidgetTester tester, Size screen, {DateTime? uploaded}) async {
+  Future<List<Object?>> open(WidgetTester tester, Size screen,
+      {DateTime? uploaded, bool fromCorner = false, PanelGesture? gesture}) async {
     _source = _Source()..uploaded = uploaded;
     _uiModes.clear();
     await tester.runAsync(() async {
@@ -128,6 +146,9 @@ void main() {
       Get.put(DownloadService());
       Get.put(VideoSessionService()).items.add(const VideoItem(uri: 'x', title: 'Building a tiny house', remoteKey: 'yt:aaaaaaaaaaa'));
     });
+    VideoSessionService.to
+      ..expandFromCorner = fromCorner
+      ..expandGesture = gesture;
     addTearDown(Get.reset);
     Get.put<HomeController>(_Home());
     Get.put<YoutubeController>(_Yt());
@@ -255,7 +276,7 @@ void main() {
 
   testWidgets('a new shape slides the player to its height instead of jumping', (tester) async {
     await open(tester, const Size(400, 844));
-    final box = find.descendant(of: find.byType(TweenAnimationBuilder<double>), matching: find.byType(SizedBox)).first;
+    final box = find.byType(PlayerTapArea);
     expect(tester.getSize(box).height, 225);
     Get.find<VideoPlaybackController>().videoAspect.value = 4 / 3;
     await tester.pump();
@@ -376,12 +397,166 @@ void main() {
     await tester.dragFrom(const Offset(60, 150), const Offset(0, 60));
     await tester.pumpAndSettle();
     expect(c.left, isEmpty, reason: 'a short pull springs back');
+    expect(tester.getRect(find.byType(PlayerTapArea)).width, 390, reason: 'back to full width');
 
     await tester.dragFrom(const Offset(60, 150), const Offset(0, 300));
-    await tester.pump();
-    expect(c.left, ['minimize']);
+    await tester.pumpAndSettle();
+    expect(c.left, ['handOver']);
     await tester.pump(const Duration(seconds: 5));
   });
+
+  Rect corner(Size screen) => FloatingVideo.restRect(screen, EdgeInsets.zero, left: false);
+  Rect playerRect(WidgetTester tester) => tester.getRect(find.byType(PlayerTapArea));
+
+  testWidgets('dragging the player down shrinks it with the finger instead of only moving it', (tester) async {
+    await open(tester, const Size(390, 844));
+    final drag = await tester.startGesture(const Offset(60, 150));
+    for (var i = 0; i < 5; i++) {
+      await drag.moveBy(const Offset(0, 30));
+      await tester.pump();
+    }
+    final before = playerRect(tester).top;
+    for (var i = 0; i < 5; i++) {
+      await drag.moveBy(const Offset(0, 30));
+      await tester.pump();
+    }
+    final r = playerRect(tester);
+    expect(r.width, lessThan(390 * 0.8), reason: 'smaller, not the full width moved down');
+    expect(r.width / r.height, closeTo(16 / 9, 0.05));
+    expect(r.right, greaterThan(370), reason: 'it shrinks toward the corner on the right');
+    expect(r.top - before, closeTo(150, 1), reason: 'its top follows the finger');
+    final details = tester.widget<Opacity>(find.ancestor(of: find.byType(WatchDetails), matching: find.byType(Opacity)).first);
+    expect(details.opacity, lessThan(0.5), reason: 'the watch page fades out');
+    final scrim = tester.widget<ColoredBox>(find.byKey(WatchPanel.scrimKey));
+    expect(scrim.color.a, inExclusiveRange(0.0, 0.7), reason: 'the app behind shows through');
+    bool routeOpaque() => ModalRoute.of(tester.element(find.byType(PlayerTapArea)))!.overlayEntries.first.opaque;
+    expect(routeOpaque(), isFalse, reason: 'the screens below are drawn');
+    await drag.moveBy(const Offset(0, -280));
+    await tester.pump();
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(playerRect(tester).width, 390, reason: 'pushed back up: full again');
+    expect(routeOpaque(), isTrue, reason: 'settled at full, the app below is not drawn any more');
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('released, the dragged video ends exactly on the corner box (no jump)', (tester) async {
+    await open(tester, const Size(390, 844));
+    final c = Get.find<VideoPlaybackController>() as _Playback;
+    handedAtForTest = () => playerRect(tester);
+    addTearDown(() => handedAtForTest = null);
+    final drag = await tester.startGesture(const Offset(60, 150));
+    await drag.moveBy(const Offset(0, 20));
+    await drag.moveBy(const Offset(0, 380));
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+    expect(c.left, isEmpty, reason: 'it finishes the way there first');
+    await tester.pumpAndSettle();
+    expect(c.left, ['handOver']);
+    final want = corner(const Size(390, 844));
+    expect(c.handedAt!.left, closeTo(want.left, 0.5));
+    expect(c.handedAt!.top, closeTo(want.top, 0.5));
+    expect(c.handedAt!.size.width, closeTo(want.width, 0.5));
+    expect(c.handedAt!.size.height, closeTo(want.height, 0.5));
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('back on the watch page animates into the corner instead of jumping there', (tester) async {
+    await open(tester, const Size(390, 844));
+    final c = Get.find<VideoPlaybackController>() as _Playback..realMinimize = true;
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(c.left, isEmpty);
+    final mid = playerRect(tester);
+    expect(mid.width, allOf(lessThan(390), greaterThan(corner(const Size(390, 844)).width)), reason: 'on its way');
+    expect(ModalRoute.of(tester.element(find.byType(PlayerTapArea)))!.overlayEntries.first.opaque, isFalse,
+        reason: 'the app shows behind it on the way');
+    await tester.pumpAndSettle();
+    expect(c.left, ['handOver']);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('tapping the corner video grows the player back from the corner', (tester) async {
+    await open(tester, const Size(390, 844), fromCorner: true);
+    final first = playerRect(tester);
+    final want = corner(const Size(390, 844));
+    expect(first.width, closeTo(want.width, 1), reason: 'starts where the corner box is');
+    expect(first.top, closeTo(want.top, 1));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(playerRect(tester).width, allOf(greaterThan(want.width + 1), lessThan(390)));
+    await tester.pumpAndSettle();
+    expect(playerRect(tester), const Rect.fromLTWH(0, 0, 390, 390 * 9 / 16));
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('dragging the corner video up grows the player with the finger', (tester) async {
+    final gesture = PanelGesture();
+    await open(tester, const Size(390, 844), fromCorner: true, gesture: gesture);
+    final want = corner(const Size(390, 844));
+    gesture.move(-(want.top / 2));
+    await tester.pump();
+    final half = playerRect(tester);
+    expect(half.top, closeTo(want.top / 2, 2), reason: 'it follows the finger');
+    gesture.release(-1200);
+    await tester.pumpAndSettle();
+    expect(playerRect(tester).width, 390);
+    final c = Get.find<VideoPlaybackController>() as _Playback;
+    expect(c.left, isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('a corner video dragged up a little and let go goes back to the corner', (tester) async {
+    final gesture = PanelGesture();
+    await open(tester, const Size(390, 844), fromCorner: true, gesture: gesture);
+    gesture.move(-60);
+    await tester.pump();
+    gesture.release(0);
+    await tester.pumpAndSettle();
+    final c = Get.find<VideoPlaybackController>() as _Playback;
+    expect(c.left, ['handOver']);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('reduce motion: back on the watch page goes into the corner at once', (tester) async {
+    DeviceProfile.debugReduceMotion = true;
+    addTearDown(() => DeviceProfile.debugReduceMotion = null);
+    await open(tester, const Size(390, 844));
+    final c = Get.find<VideoPlaybackController>() as _Playback..realMinimize = true;
+    await tester.binding.handlePopRoute();
+    expect(c.left, ['handOver']);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('a private-folder video never minimizes: back leaves', (tester) async {
+    await open(tester, const Size(390, 844));
+    VideoSessionService.to.private = true;
+    final c = Get.find<VideoPlaybackController>() as _Playback..realMinimize = true;
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(c.left, ['exit']);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  for (final screen in const [Size(360, 640), Size(320, 568), Size(430, 860)]) {
+    testWidgets('half-way to the corner on ${screen.width.toInt()}x${screen.height.toInt()}: nothing overflows',
+        (tester) async {
+      await open(tester, screen);
+      Get.find<VideoPlaybackController>().controlsVisible.value = true;
+      await tester.pump();
+      final drag = await tester.startGesture(const Offset(60, 100));
+      for (var i = 0; i < 8; i++) {
+        await drag.moveBy(Offset(0, screen.height / 20));
+        await tester.pump();
+      }
+      expect(tester.takeException(), isNull);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 5));
+    });
+  }
 
   testWidgets('Next plays the first Up next video and Previous goes back to the one before, like YouTube',
       (tester) async {

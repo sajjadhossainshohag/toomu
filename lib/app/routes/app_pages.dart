@@ -63,6 +63,13 @@ class AppPages {
       // during a fade the page behind is on screen too, so the whole app was
       // laid out again mid-animation. Shown at once, only the player is.
       transition: Transition.noTransition,
+      // The watch page draws its own motion (WatchPanel): the player shrinks into the corner box over the
+      // app, so the screens below must be able to show (it hides them itself while settled), and the route
+      // goes the moment it is popped, as the corner box takes the picture in that same frame.
+      opaque: false,
+      transitionDuration: Duration.zero,
+      // The screen below stays where it is (no iOS-style slide to the left), as it shows around the player.
+      showCupertinoParallax: false,
     ),
     GetPage(
       name: _Paths.videoFolder,

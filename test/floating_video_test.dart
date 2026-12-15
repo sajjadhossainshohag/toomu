@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:toomu/app/routes/app_pages.dart';
 import 'package:toomu/app/services/video_session_service.dart';
 import 'package:toomu/app/widgets/floating_video.dart';
 
@@ -24,6 +25,24 @@ void main() {
     expect(high.top, 24 + 8);
     final low = FloatingVideo.restRect(screen, padding, left: true, top: 5000);
     expect(low.bottom, 844 - 16 - 8);
+  });
+
+  test('dragging the corner video up grows the player; other ways move the box', () {
+    expect(FloatingVideo.dragIntent(const Offset(0, -4)), isNull, reason: 'not decided yet');
+    expect(FloatingVideo.dragIntent(const Offset(3, -24)), CornerDrag.expand);
+    expect(FloatingVideo.dragIntent(const Offset(-10, -24)), CornerDrag.expand, reason: 'a little slanted still counts');
+    expect(FloatingVideo.dragIntent(const Offset(24, -12)), CornerDrag.move, reason: 'mostly sideways');
+    expect(FloatingVideo.dragIntent(const Offset(0, 24)), CornerDrag.move, reason: 'down');
+    expect(FloatingVideo.dragIntent(const Offset(-24, 0)), CornerDrag.move);
+  });
+
+  test('the app shows unmoved behind the player while it shrinks into the corner', () {
+    // An opaque player screen hid the app (a black area above the moving video), and the app's own
+    // iOS-style slide put the page a third off to the left behind it.
+    final page = AppPages.routes.firstWhere((p) => p.name == Routes.videoPlayer);
+    expect(page.opaque, isFalse);
+    expect(page.showCupertinoParallax, isFalse);
+    expect(page.transitionDuration, Duration.zero, reason: 'gone in the frame the corner box takes the picture');
   });
 
   testWidgets('corner video is not left in half the box after returning to the app', (tester) async {

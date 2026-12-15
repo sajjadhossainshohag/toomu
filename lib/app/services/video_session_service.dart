@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -58,7 +57,16 @@ class VideoSessionService extends GetxService {
 
   /// Shrunk into the corner of the app (YouTube's minimize): still playing, picture on.
   final minimized = false.obs;
-  Rect? minimizeFrom;
+
+  /// The corner box's side and height, once the person has moved it (FloatingVideo.restRect); the player
+  /// screen shrinks into the same spot.
+  bool cornerLeft = false;
+  double? cornerTop;
+
+  /// Set by [reopen] from the corner box: the player screen opens at the corner and grows to full
+  /// ([expandGesture]: with the finger, else by itself). Taken by the screen when it is built.
+  bool expandFromCorner = false;
+  PanelGesture? expandGesture;
 
   VideoItem? get current => items.isEmpty ? null : items[index.value];
 
@@ -646,10 +654,23 @@ class VideoSessionService extends GetxService {
     if (wasOn) await _platform.invokeMethod<void>('stopBackground');
   }
 
-  /// Mini bar tap: back to the full player, same session.
-  void reopen() {
+  /// Mini bar or corner tap: back to the full player, same session. From the corner box the player grows
+  /// out of it (following [gesture], the finger dragging the box up, when given).
+  void reopen({PanelGesture? gesture}) {
     if (!_active) return;
+    expandFromCorner = minimized.value;
+    expandGesture = minimized.value ? gesture : null;
     Get.toNamed(Routes.videoPlayer, arguments: VideoPlaylist(items.toList(), index.value));
+  }
+
+  /// The player screen has shrunk into the corner and is closing: the corner box takes the picture in the
+  /// same frame the screen stops drawing it (no gap, no two pictures). The screen's detach confirms it.
+  void handOver() {
+    if (!_active || private) return;
+    _outsideBuild(() {
+      inBackground.value = true;
+      minimized.value = true;
+    });
   }
 
   void _savePosition({bool finished = false}) {
@@ -685,5 +706,22 @@ class VideoSessionService extends GetxService {
     } else {
       change();
     }
+  }
+}
+
+/// A finger dragging the corner box up: the player screen, opened under it, follows [dy] (logical pixels,
+/// negative = up) until [release] says how fast it was let go (pixels a second, negative = up).
+class PanelGesture extends ChangeNotifier {
+  double dy = 0;
+  double? velocity;
+
+  void move(double by) {
+    dy += by;
+    notifyListeners();
+  }
+
+  void release(double v) {
+    velocity = v;
+    notifyListeners();
   }
 }

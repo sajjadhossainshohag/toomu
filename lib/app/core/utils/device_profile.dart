@@ -16,7 +16,10 @@ abstract class DeviceProfile {
   static String? debugSystemBuild;
 
   static bool get reduceMotion =>
-      PlatformDispatcher.instance.accessibilityFeatures.disableAnimations;
+      debugReduceMotion ?? PlatformDispatcher.instance.accessibilityFeatures.disableAnimations;
+
+  @visibleForTesting
+  static bool? debugReduceMotion;
 
   static Future<void> init() async {
     if (!Platform.isAndroid) return;
