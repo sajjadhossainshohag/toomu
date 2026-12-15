@@ -47,6 +47,19 @@ class FakePlayer implements TogetherPlayer {
   /// The person using this phone.
   void userPlay(bool p) => _playing.add(playing = p);
   void userSeek(Duration to) => _positions.add(position = to);
+  /// The same video opened again at another quality (the data saver's switch, a reconnect): media_kit's open
+  /// stops the old file first (paused, at 0, no duration), then the new one loads at [position] and plays on.
+  Future<void> reopen({Duration loading = const Duration(milliseconds: 400)}) async {
+    final at = position, was = playing, length = duration;
+    duration = Duration.zero;
+    _playing.add(playing = false);
+    _positions.add(position = Duration.zero);
+    await Future<void>.delayed(loading);
+    duration = length;
+    _positions.add(position = at);
+    _playing.add(playing = was);
+  }
+
   void openMedia(WatchMedia m) {
     shareable = (media: m, file: null);
     _media.add(null);
@@ -142,5 +155,25 @@ void main() {
     host.openMedia(const WatchMedia.youtube('abcdefghijk', 'Next one'));
     await until(() => opened.length == 2, 'the next video opens');
     expect(opened.last.$1.id, 'abcdefghijk');
+  });
+
+  test("a friend's quality switch does not pause the room or send everyone back to the start", () async {
+    final (host, guest, _) = await together();
+    await until(() => guest.playing && guest.seeks.isNotEmpty, 'the friend catches up');
+    await Future<void>.delayed(GuestSession.settle);
+    await guest.reopen();
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(host.playing, isTrue, reason: 'reloading the stream is not the friend pressing pause');
+    expect(host.seeks, isNot(contains(Duration.zero)), reason: 'nor a jump to the start');
+  });
+
+  test("the host's quality switch does not pause friends or send them back to the start", () async {
+    final (host, guest, _) = await together();
+    await until(() => guest.playing && guest.seeks.isNotEmpty, 'the friend catches up');
+    await Future<void>.delayed(GuestSession.settle);
+    await host.reopen();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(guest.seeks, isNot(contains(Duration.zero)));
+    expect(guest.playing, isTrue);
   });
 }
