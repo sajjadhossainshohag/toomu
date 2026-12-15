@@ -87,6 +87,9 @@ class SpeakerFollower {
   int _delay = 0;
   double _speed = 1;
   bool _running = false, _busy = false, _again = false, _disposed = false;
+
+  /// The person fine-tuned this phone: the few ms asked for are caught up, though inside the dead band.
+  bool _catchUp = false;
   int _settleUntil = 0, _retryAt = 0, _rejumps = 0;
   LatencyLearner? _learning;
   Completer<void>? _wake;
@@ -95,8 +98,10 @@ class SpeakerFollower {
   /// phone whose speaker is slower or quicker than its player knows.
   int get delay => _delay;
   set delay(int ms) {
+    if (ms == _delay) return;
     _delay = ms;
     _errors.clear();
+    _catchUp = true;
     if (_timeline?.playing == false) _kick();
   }
 
@@ -152,18 +157,20 @@ class SpeakerFollower {
       _stopped();
       _applied = null;
       try {
-        await player.open(url);
+        if (!await _open(url)) return; // another song (or the room ended) while this one opened
         _opened = url;
         problem.value = null;
       } catch (e) {
+        if (_disposed || _url != url) return;
         debugPrint('[Speaker] open failed: $e');
         problem.value = "Couldn't open the song";
         _retryAt = hostNow() + 3000;
         return;
       }
-      if (_url != url) return;
     }
     await _clockReady?.timeout(const Duration(seconds: 3), onTimeout: () {});
+    // The player outlives this follower (the next room uses it): once disposed, it is left alone.
+    if (_disposed || _url != url) return;
     final tl = _timeline;
     if (tl == null || (_same(tl, _applied) && _appliedDelay == _delay)) return;
     _applied = tl;
@@ -208,6 +215,19 @@ class SpeakerFollower {
       if (changed()) return;
       await player.play();
       _started(seekLead);
+    }
+  }
+
+  /// Opens [url], or gives up waiting when the room moves on first: a link the host no longer serves (it went
+  /// on to the next song) can keep the player waiting for many seconds. False when given up.
+  Future<bool> _open(String url) async {
+    final opening = player.open(url).then((_) => true);
+    while (true) {
+      final wake = _wake = Completer<void>();
+      final done = await Future.any([opening, wake.future.then((_) => false)]);
+      if (identical(_wake, wake)) _wake = null;
+      if (done) return !_disposed && _url == url;
+      if (_disposed || _url != url) return false;
     }
   }
 
@@ -269,7 +289,7 @@ class SpeakerFollower {
       final before = hostNow();
       final pos = await player.position();
       final now = (before + hostNow()) ~/ 2;
-      if (!_running || !_same(_timeline, tl)) return;
+      if (_disposed || !_running || !_same(_timeline, tl)) return;
       final at = _shifted(tl);
       final expected = at.positionAt(now);
       final dur = player.duration;
@@ -296,7 +316,9 @@ class SpeakerFollower {
         _started(seekLead);
         return;
       }
-      await _setSpeed(SpeakerSync.speedFor(median, current: _speed));
+      final speed = SpeakerSync.speedFor(median, current: _speed, catchUp: _catchUp);
+      if (speed == 1) _catchUp = false;
+      await _setSpeed(speed);
     } catch (e) {
       debugPrint('[Speaker] check: $e');
     } finally {

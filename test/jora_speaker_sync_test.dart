@@ -28,6 +28,12 @@ void main() {
       expect(SpeakerSync.speedFor(-3, current: catching), 1);
     });
 
+    test('a phone fine-tuned by a few ms is caught up, though that is inside the dead band', () {
+      expect(SpeakerSync.speedFor(10, current: 1, catchUp: true), lessThan(1));
+      expect(SpeakerSync.speedFor(-10, current: 1, catchUp: true), greaterThan(1));
+      expect(SpeakerSync.speedFor(3, current: 1, catchUp: true), 1);
+    });
+
     test('only a phone far off jumps; a small gap is caught up smoothly', () {
       expect(SpeakerSync.needsSeek(450), isTrue);
       expect(SpeakerSync.needsSeek(-1200), isTrue);
@@ -65,8 +71,12 @@ void main() {
   group('channels', () {
     test('left and right play one side of the song on all the phone speakers, every option named', () {
       expect(SpeakerChannel.both.mpvFilter, '');
-      expect(SpeakerChannel.left.mpvFilter, 'format=channels=stereo,lavfi=[pan=stereo|c0=c0|c1=c0]');
-      expect(SpeakerChannel.right.mpvFilter, 'format=channels=stereo,lavfi=[pan=stereo|c0=c1|c1=c1]');
+      expect(SpeakerChannel.left.mpvFilter, 'format=channels=stereo,lavfi=[pan=args=stereo|c0=c0|c1=c0]');
+      expect(SpeakerChannel.right.mpvFilter, 'format=channels=stereo,lavfi=[pan=args=stereo|c0=c1|c1=c1]');
+      // pan's first option is named too: the phone's mpv found no name for an unnamed first option.
+      for (final c in SpeakerChannel.values) {
+        expect(c.mpvFilter, isNot(contains('pan=stereo')));
+      }
       // The short forms the phone's mpv refused ("volume=-3.95dB") never come back.
       for (final c in SpeakerChannel.values) {
         expect(c.mpvFilter, isNot(matches(RegExp(r'(^|[,\[])\w+=-?\d'))));

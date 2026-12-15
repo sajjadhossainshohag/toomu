@@ -12,11 +12,12 @@ enum SpeakerChannel {
 
   /// mpv's audio filter for this channel: the song is first mixed to stereo (`format=channels=stereo`: a mono
   /// file becomes two equal sides, a 5.1 one is folded down), then one side is played on every speaker of the
-  /// phone. Every option is named: the phone's mpv refused a short form ("volume=-3.95dB") and played nothing.
+  /// phone. Every option is named, pan's `args` too: the phone's mpv refused a filter's unnamed first option
+  /// ("volume=-3.95dB": "No option name near '-3.95dB'") and played nothing.
   String get mpvFilter => switch (this) {
         both => '',
-        left => 'format=channels=stereo,lavfi=[pan=stereo|c0=c0|c1=c0]',
-        right => 'format=channels=stereo,lavfi=[pan=stereo|c0=c1|c1=c1]',
+        left => 'format=channels=stereo,lavfi=[pan=args=stereo|c0=c0|c1=c0]',
+        right => 'format=channels=stereo,lavfi=[pan=args=stereo|c0=c1|c1=c1]',
       };
 }
 
@@ -45,11 +46,12 @@ abstract class SpeakerSync {
 
   /// The speed for a phone [errorMs] off the room (positive: ahead), playing at [current] now. Inside the
   /// dead band it plays at normal speed; a phone already catching up keeps on until it is really close
-  /// (no flapping between speeds around the threshold).
-  static double speedFor(double errorMs, {required double current}) {
+  /// (no flapping between speeds around the threshold). [catchUp]: the person just fine-tuned the phone by a
+  /// few ms, which is inside the dead band but asked for, so it is caught up like a phone already catching up.
+  static double speedFor(double errorMs, {required double current, bool catchUp = false}) {
     final off = errorMs.abs();
     if (off <= nudgeUntil) return 1;
-    if (current == 1 && off < nudgeFrom) return 1;
+    if (current == 1 && !catchUp && off < nudgeFrom) return 1;
     final nudge = (-errorMs * gainPerMs).clamp(-maxNudge, maxNudge);
     // In steps of 0.1%: a new speed is sent to the player only when it changes by that much.
     return ((1 + nudge) * 1000).round() / 1000;

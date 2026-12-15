@@ -1,117 +1,9 @@
-import 'dart:math';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:toomu/app/modules/jora_speaker/speaker_session.dart';
 import 'package:toomu/app/modules/jora_speaker/speaker_sync.dart';
 import 'package:toomu/app/modules/watch_together/room.dart';
 
-/// A phone's audio player, simulated on the room clock: its sound starts [latency] ms after it is told to
-/// play or jump, and its song runs [drift] times as fast as it should (a phone's audio clock is never exact).
-class FakeSpeakerPlayer implements SpeakerPlayer {
-  FakeSpeakerPlayer({
-    this.latency = 0,
-    this.drift = 1,
-    this.length = const Duration(minutes: 3),
-    this.refusesFilter = false,
-  });
-
-  final int latency;
-  final double drift;
-  final Duration length;
-  final bool refusesFilter;
-
-  final opens = <String>[];
-  final plays = <int>[];
-  final pauses = <int>[];
-  final seeks = <Duration>[];
-  final speeds = <double>[];
-  bool playing = false;
-  double speed = 1;
-  Duration _base = Duration.zero;
-  int _since = 0;
-  bool _open = false;
-
-  /// Simulates the player stalling (the phone busy): its song stands still until [stallUntil].
-  int stallUntil = 0;
-
-  @override
-  SpeakerChannel channel = SpeakerChannel.both;
-
-  static int now() => RoomClock.now();
-
-  Duration _pos(int t) {
-    if (!playing || t <= _since) return _base;
-    final from = max(_since, stallUntil);
-    if (t <= from) return _base;
-    final p = _base + Duration(microseconds: ((t - from) * 1000 * speed * drift).round());
-    return p > length ? length : p;
-  }
-
-  void _rebase() {
-    final t = now();
-    if (playing && t > _since) {
-      _base = _pos(t);
-      _since = t;
-    }
-  }
-
-  @override
-  Future<void> open(String url) async {
-    opens.add(url);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    _open = true;
-    playing = false;
-    _base = Duration.zero;
-  }
-
-  @override
-  Duration get duration => _open ? length : Duration.zero;
-
-  @override
-  Future<void> play() async {
-    if (playing) return;
-    plays.add(now());
-    playing = true;
-    _since = now() + latency;
-  }
-
-  @override
-  Future<void> pause() async {
-    if (!playing) return;
-    pauses.add(now());
-    _base = _pos(now());
-    playing = false;
-  }
-
-  @override
-  Future<void> seek(Duration to) async {
-    seeks.add(to);
-    _base = to;
-    if (playing) _since = now() + latency;
-  }
-
-  @override
-  Future<void> setSpeed(double s) async {
-    _rebase();
-    speeds.add(s);
-    speed = s;
-  }
-
-  @override
-  Future<void> setChannel(SpeakerChannel c) async => channel = refusesFilter ? SpeakerChannel.both : c;
-
-  @override
-  Future<Duration> position() async => _pos(now());
-
-  /// Where the song is now, read without the follower.
-  Duration get at => _pos(now());
-
-  @override
-  Future<void> stop() async {
-    playing = false;
-    _open = false;
-  }
-}
+import 'support/fake_speaker_player.dart';
 
 Future<void> until(bool Function() ok, String what, {Duration timeout = const Duration(seconds: 6)}) async {
   final end = DateTime.now().add(timeout);
@@ -335,5 +227,50 @@ void main() {
     expect(host.members.value.first.isHost, isTrue);
     expect(host.members.value.last.name, 'Redmi');
     expect(host.members.value.every((m) => m.errorMs!.abs() < 40), isTrue);
+  });
+
+  test('fine-tuning a phone that is in step by 10 ms really moves its sound', () async {
+    final room = await openRoom();
+    final mine = FakeSpeakerPlayer();
+    final host = hostWith(room, mine);
+    await until(() => mine.playing, 'the host plays');
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    double off() => (mine.at - host.position).inMicroseconds / 1000;
+    final before = off();
+    host.follower.delay = 10; // "this phone sounds early": 10 ms later, please
+    await until(() => mine.speeds.any((s) => s < 1), 'the phone slows down a touch',
+        timeout: const Duration(seconds: 2));
+    await Future<void>.delayed(const Duration(seconds: 3));
+    final moved = before - off();
+    expect(moved, greaterThan(4), reason: 'its sound moved only $moved ms');
+  });
+
+  test("a phone that leaves while its song is still opening doesn't touch the player afterwards", () async {
+    // The player is kept for the next room: a seek or play from this one would land in that room's song.
+    final player = FakeSpeakerPlayer(openTime: (_) => const Duration(milliseconds: 300));
+    final follower = SpeakerFollower(player, hostNow: RoomClock.now);
+    follower.update('/music/a.mp3', PlayState(playing: true, position: Duration.zero, at: RoomClock.now() + 2000));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await follower.dispose();
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(player.seeks, isEmpty);
+    expect(player.plays, isEmpty);
+  });
+
+  test("a quick next while a friend's phone is still opening the song doesn't hold that phone up", () async {
+    final room = await openRoom();
+    var opened = 0;
+    // The first link stops answering (the host moved on): mpv would wait for it for a long time.
+    final friend = FakeSpeakerPlayer(
+        openTime: (_) => opened++ == 0 ? const Duration(seconds: 5) : const Duration(milliseconds: 20));
+    await joinRoom(room, 'Redmi', friend);
+    await until(() => room.members.value.isNotEmpty, 'the friend joined');
+    final mine = FakeSpeakerPlayer();
+    final host = hostWith(room, mine);
+    await until(() => friend.opens.isNotEmpty, 'the friend opens the first song');
+    host.next();
+    await until(() => friend.opens.length == 2 && friend.playing && mine.opens.length == 2 && mine.playing,
+        'the friend plays the next song with the host', timeout: const Duration(seconds: 2));
+    expect((friend.plays.last - mine.plays.last).abs(), lessThan(40));
   });
 }

@@ -3,7 +3,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
+// media_kit_video's screen lock counts who needs the screen on (its videos, and this room): turning it off
+// directly would let the screen lock under a playing video, or a paused video would let it lock mid-room.
+// ignore: implementation_imports
+import 'package:media_kit_video/src/utils/wakelock.dart';
 
 import '../modules/jora_speaker/mpv_speaker_player.dart';
 import '../modules/jora_speaker/speaker_session.dart';
@@ -49,23 +52,32 @@ class JoraSpeakerService extends GetxService {
   /// This phone's fine-tuning: it plays this many ms later than the room (earlier when negative).
   final delayMs = 0.obs;
 
+  final _screenOn = Wakelock();
   SpeakerHost? _host;
   SpeakerGuest? _guest;
   RoomGuest? _link;
   final _cleanups = <void Function()>[];
-  MpvSpeakerPlayer? _mpv;
+  SpeakerPlayer? _speaker;
 
-  MpvSpeakerPlayer get _player => _mpv ??= MpvSpeakerPlayer();
+  /// The player a room plays through (kept for the app's life once made); a stand-in in tests.
+  @visibleForTesting
+  static SpeakerPlayer Function() newPlayer = MpvSpeakerPlayer.new;
+
+  SpeakerPlayer get _player => _speaker ??= newPlayer();
+
+  /// A room is being started or joined: a second one would drive the same player (two taps, or Join tapped
+  /// while hosting starts).
+  bool _starting = false;
+
+  /// Moves on with each [leave]: a start or join still under way when the person left gives up.
+  int _session = 0;
 
   @override
   void onInit() {
     super.onInit();
     // A phone that locks goes to the background, where Android may slow or freeze the app mid-song: the
     // screen stays on while this phone is in a room.
-    ever<SpeakerRole>(role, (r) {
-      (r == SpeakerRole.none ? WakelockPlus.disable() : WakelockPlus.enable())
-          .catchError((Object e) => debugPrint('[Speaker] screen on: $e'));
-    });
+    ever<SpeakerRole>(role, (r) => r == SpeakerRole.none ? _screenOn.disable() : _screenOn.enable());
   }
 
   SpeakerFollower? get _follower => _host?.follower ?? _guest?.follower;
@@ -87,7 +99,17 @@ class JoraSpeakerService extends GetxService {
   // ------------------------------------------------------------------ host
 
   Future<void> startHosting() async {
-    if (role.value != SpeakerRole.none || !canHost) return;
+    if (role.value != SpeakerRole.none || _starting || !canHost) return;
+    _starting = true;
+    try {
+      await _startHosting();
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<void> _startHosting() async {
+    final session = _session;
     final audio = AudioPlayerService.to;
     final tracks = <SpeakerTrack>[];
     int? start;
@@ -111,7 +133,12 @@ class JoraSpeakerService extends GetxService {
     }
     await _quietOthers();
     await _player.setChannel(SpeakerChannel.both);
-    addresses.assignAll(await RoomFinder.ownAddresses());
+    final own = await RoomFinder.ownAddresses();
+    if (session != _session) {
+      await room.stop(); // left before the room was ready
+      return;
+    }
+    addresses.assignAll(own);
     final host = _host = SpeakerHost(
       room,
       _player,
@@ -161,7 +188,18 @@ class JoraSpeakerService extends GetxService {
 
   /// Joins a speaker room found nearby, or one at an [address] the friend read out.
   Future<bool> join(String address, int port) async {
+    if (_starting) return false;
+    _starting = true;
+    try {
+      return await _join(address, port);
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<bool> _join(String address, int port) async {
     if (role.value != SpeakerRole.none) await leave();
+    final session = _session;
     final RoomGuest link;
     try {
       link = await RoomGuest.join(address, port,
@@ -172,6 +210,10 @@ class JoraSpeakerService extends GetxService {
     }
     await _quietOthers();
     await _player.setChannel(SpeakerChannel.both);
+    if (session != _session) {
+      await link.leave(); // left before the room was joined
+      return false;
+    }
     _link = link;
     final guest = _guest = SpeakerGuest(link, _player);
     _listen(link.hostName, () => hostName.value = link.hostName.value);
@@ -209,6 +251,7 @@ class JoraSpeakerService extends GetxService {
   }
 
   Future<void> leave() async {
+    _session++;
     final host = _host, guest = _guest;
     _host = null;
     _guest = null;
