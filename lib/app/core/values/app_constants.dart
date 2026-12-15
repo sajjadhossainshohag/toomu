@@ -74,4 +74,13 @@ abstract class AppConstants {
   /// Quality last picked in the player for YouTube streams (720, 1080…).
   static const kStreamQuality = 'stream_quality';
   static const kDownloadQuality = 'download_quality';
+
+  /// Data saver: Auto / Always / Off (DataSaverMode.name).
+  static const kDataSaverMode = 'data_saver_mode';
+
+  /// Data saver: the data meter (DataMeter.toJson).
+  static const kDataMeter = 'data_meter';
+
+  /// Data saver: {build, av1, vp9, avc} — the phone's hardware video decoders, asked once per system build.
+  static const kHardwareDecoders = 'video_hardware_decoders';
 }

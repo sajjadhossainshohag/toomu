@@ -21,6 +21,7 @@ import '../data/repositories/video_resume_repository.dart';
 import '../routes/app_pages.dart';
 import '../modules/video_player/controllers/video_playback_controller.dart';
 import '../modules/video_player/controllers/watch_details_controller.dart';
+import 'data_saver_service.dart';
 import 'diagnostics_service.dart';
 import 'settings_service.dart';
 import 'stream_proxy.dart';
@@ -249,6 +250,9 @@ class VideoSessionService extends GetxService {
   /// mpv's video is off (audio only). Kept after a video ends: mpv keeps it for the next file.
   bool _videoOff = false;
 
+  /// The picture is being decoded (and, for YouTube, downloaded) now.
+  bool get videoShown => !_videoOff;
+
   /// Records what [setVideoEnabled] sends to mpv (tests have no player).
   @visibleForTesting
   void Function(bool on)? debugVideoTrack;
@@ -413,6 +417,8 @@ class VideoSessionService extends GetxService {
     // Already-played video kept for seeking back: enough for a −10 s double-tap at 1080p, not a second full
     // buffer. Further back is fetched again.
     set('demuxer-max-back-bytes', '${DeviceProfile.lowEnd ? 6 << 20 : 12 << 20}');
+    // Data saver: ~40 s of read-ahead instead of minutes (changed live by DataSaverService).
+    if (Get.isRegistered<DataSaverService>()) DataSaverService.to.mpvOptions.forEach(set);
     // Sidecar subtitles are added explicitly in openItem; mpv's own search would add them twice.
     set('sub-auto', 'no');
     set('osd-level', '0');

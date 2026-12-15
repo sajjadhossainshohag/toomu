@@ -6,6 +6,7 @@ import '../data/repositories/video_resume_repository.dart';
 import 'audio_player_service.dart';
 import 'browser_store.dart';
 import 'crash_report_service.dart';
+import 'data_saver_service.dart';
 import 'diagnostics_service.dart';
 import 'download_service.dart';
 import 'floating_button_service.dart';
@@ -50,6 +51,7 @@ abstract class AppServices {
     await Get.putAsync(() => DownloadService().init(), permanent: true);
     Get.put(FloatingButtonService().init(), permanent: true);
     Get.put(VideoSessionService().init(), permanent: true);
+    Get.put(DataSaverService().init(), permanent: true); // after the proxy and the video session
     Get.put(UpdateService().init(), permanent: true);
   }
 }

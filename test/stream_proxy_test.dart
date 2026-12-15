@@ -224,6 +224,40 @@ void main() {
     expect(past.$1, 416);
   });
 
+  test('the bare-socket answer is well-formed HTTP/1.1: headers, exact body, then closed; HEAD has no body', () async {
+    lookupDone.complete();
+    final local = Uri.parse(proxy.wrap(yt.url('full'), videoId: 'abc'));
+    Future<(String, List<int>)> raw(String method, String range) async {
+      final socket = await Socket.connect(InternetAddress.loopbackIPv4, local.port);
+      socket.write('$method ${local.path} HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: $range\r\n\r\n');
+      await socket.flush();
+      final bytes = BytesBuilder();
+      // A complete answer ends with the proxy closing the connection; HEAD leaves it open (keep-alive).
+      await socket.timeout(const Duration(milliseconds: 800), onTimeout: (sink) => sink.close()).forEach(bytes.add);
+      socket.destroy();
+      final all = bytes.takeBytes();
+      final split = latin1.decode(all).indexOf('\r\n\r\n');
+      return (latin1.decode(all.sublist(0, split)), all.sublist(split + 4));
+    }
+
+    for (final range in ['bytes=100-199', 'bytes=2000000-2000099']) {
+      final (head, body) = await raw('GET', range);
+      final from = int.parse(RegExp(r'bytes=(\d+)').firstMatch(range)![1]!);
+      expect(head, startsWith('HTTP/1.1 206'));
+      expect(head.toLowerCase(), contains('content-length: 100'));
+      expect(head.toLowerCase(), contains('content-range: bytes $from-${from + 99}/$length'));
+      expect(head.toLowerCase(), contains('connection: close'));
+      expect(head.toLowerCase(), isNot(contains('chunked')));
+      expect(body.length, 100);
+      expect(matches(body, from), isTrue);
+    }
+
+    final (head, body) = await raw('HEAD', 'bytes=0-');
+    expect(head, startsWith('HTTP/1.1 206'));
+    expect(head.toLowerCase(), contains('content-length: $length'));
+    expect(body, isEmpty);
+  });
+
   test('a failed lookup ends the stream at the free minute instead of hanging', () async {
     lookupFails = true;
     final local = proxy.wrap(yt.url('partial'), videoId: 'abc', partial: true);
@@ -265,7 +299,8 @@ void main() {
     });
     final routed = jsonDecode(proxy.routeInfoJson(json)) as Map<String, dynamic>;
     final formats = routed['formats'] as List;
-    expect(formats[0]['url'], proxy.wrap(media, videoId: 'abc'));
+    // The same file as the player's, under its own address (the data meter counts players only).
+    expect(formats[0]['url'], '${proxy.wrap(media, videoId: 'abc')}-dl');
     expect(formats[0]['url'], startsWith('http://127.0.0.1:'));
     expect(formats[1]['url'], 'https://i.ytimg.com/sb/abc/storyboard.jpg');
     expect(proxy.routeInfoJson('not json'), 'not json');
