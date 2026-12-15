@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
+import '../core/utils/lan_http.dart';
 import '../data/models/yt_info.dart';
 import '../data/providers/youtube_provider.dart';
 import 'ytdlp_service.dart';
@@ -332,19 +333,7 @@ class StreamProxy extends GetxService {
 
   /// `Range` header → (start, end, is-partial); null when unsatisfiable.
   @visibleForTesting
-  static (int, int, bool)? parseRange(String? header, int total) {
-    final m = header == null ? null : RegExp(r'^\s*bytes=(\d*)-(\d*)').firstMatch(header);
-    if (m == null || (m[1]!.isEmpty && m[2]!.isEmpty)) return (0, total - 1, false);
-    int start, end = total - 1;
-    if (m[1]!.isEmpty) {
-      start = math.max(0, total - int.parse(m[2]!)); // last N bytes
-    } else {
-      start = int.parse(m[1]!);
-      if (m[2]!.isNotEmpty) end = math.min(int.parse(m[2]!), total - 1);
-    }
-    if (start >= total || start > end) return null;
-    return (start, end, true);
-  }
+  static (int, int, bool)? parseRange(String? header, int total) => LanHttp.parseRange(header, total);
 
   /// Bytes [start]..[end] of [f] into [out], piece by piece.
   Future<void> _pump(_File f, int start, int end, IOSink out, _Player player) async {

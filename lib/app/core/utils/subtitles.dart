@@ -3,6 +3,8 @@ import 'dart:ui' show Locale;
 
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import 'host_os.dart';
+
 abstract class Subtitles {
   static const _exts = {'srt', 'vtt', 'ass', 'ssa'};
   static final _lang = RegExp(r'^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$');
@@ -69,12 +71,14 @@ abstract class Subtitles {
 
   static List<String> sidecarsOf(String video) {
     final base = _base(video);
-    final dir = base.substring(0, base.lastIndexOf('/'));
-    final prefix = '${base.substring(dir.length + 1)}.';
+    final cut = _lastSeparator(base);
+    final dir = cut < 0 ? '.' : base.substring(0, cut);
+    final sep = cut < 0 ? '/' : base[cut];
+    final prefix = '${base.substring(cut + 1)}.';
     try {
       return [
         for (final f in Directory(dir).listSync().whereType<File>())
-          if (f.uri.pathSegments.last case final name when _isSidecar(name, prefix)) '$dir/$name',
+          if (f.uri.pathSegments.last case final name when _isSidecar(name, prefix)) cut < 0 ? name : '$dir$sep$name',
       ]..sort();
     } on FileSystemException {
       return const [];
@@ -91,7 +95,15 @@ abstract class Subtitles {
 
   static String _base(String path) {
     final dot = path.lastIndexOf('.');
-    return dot > path.lastIndexOf('/') ? path.substring(0, dot) : path;
+    return dot > _lastSeparator(path) ? path.substring(0, dot) : path;
+  }
+
+  /// Windows paths may use `\` (on Android and Linux it is a character a file name may have).
+  static int _lastSeparator(String path) {
+    final slash = path.lastIndexOf('/');
+    if (!HostOs.isWindows) return slash;
+    final back = path.lastIndexOf(r'\');
+    return back > slash ? back : slash;
   }
 
   static String srt(Iterable<ClosedCaption> captions) {
@@ -107,6 +119,52 @@ abstract class Subtitles {
         ..writeln();
     }
     return out.toString();
+  }
+
+  /// [text] (an SRT or WebVTT file) as WebVTT, the one subtitle format web browsers show (`<track>`): SRT's
+  /// cue numbers dropped, its times written with a dot, position and styling extras a browser would misread
+  /// removed. Empty cues are left out.
+  static String toWebVtt(String text) {
+    var t = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    if (t.startsWith('\uFEFF')) t = t.substring(1);
+    if (t.trimLeft().startsWith('WEBVTT')) {
+      t = t.trimLeft();
+      return t.endsWith('\n') ? t : '$t\n';
+    }
+    final out = StringBuffer('WEBVTT\n\n');
+    for (final block in t.split(RegExp(r'\n[ \t]*\n'))) {
+      final lines = block.split('\n').where((l) => l.trim().isNotEmpty).toList();
+      final at = lines.indexWhere((l) => l.contains('-->'));
+      if (at < 0) continue;
+      final m = _srtTimes.firstMatch(lines[at]);
+      if (m == null) continue;
+      final cue = [
+        for (final l in lines.skip(at + 1))
+          if (l.replaceAll(_srtTags, '').replaceAll('-->', '→').trimRight() case final s when s.trim().isNotEmpty) s,
+      ];
+      if (cue.isEmpty) continue;
+      out
+        ..writeln('${_vttTime(m[1]!)} --> ${_vttTime(m[2]!)}')
+        ..writeln(cue.join('\n'))
+        ..writeln();
+    }
+    return out.toString();
+  }
+
+  static final _srtTimes = RegExp(r'^\s*(\d{1,2}:\d{1,2}(?::\d{1,2})?(?:[,.]\d{1,3})?)\s*-->\s*(\d{1,2}:\d{1,2}(?::\d{1,2})?(?:[,.]\d{1,3})?)');
+
+  // ASS-style overrides some SRT files carry ({\an8}, {\i1}), and <font> (browsers show it as text).
+  static final _srtTags = RegExp(r'\{\\[^}]*\}|</?font[^>]*>', caseSensitive: false);
+
+  /// "1:02:03,5" → "01:02:03.500"; "02:03,5" → "00:02:03.500".
+  static String _vttTime(String srt) {
+    final parts = srt.split(RegExp('[,.]'));
+    final ms = parts.length > 1 ? parts[1].padRight(3, '0') : '000';
+    final hms = parts[0].split(':').map((p) => p.padLeft(2, '0')).toList();
+    while (hms.length < 3) {
+      hms.insert(0, '00');
+    }
+    return '${hms.join(':')}.$ms';
   }
 
   static String _time(Duration d) {

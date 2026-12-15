@@ -21,6 +21,7 @@ import '../controllers/video_playback_controller.dart';
 import 'player_tap_area.dart';
 import 'watch_details.dart';
 import '../../../services/watch_together_service.dart';
+import '../../../services/tv_link_service.dart';
 
 /// Full-screen MX-style player.
 class VideoPlayerView extends GetView<VideoPlaybackController> {
@@ -359,6 +360,15 @@ class _FullControls extends GetView<VideoPlaybackController> {
                                       onTap: controller.watchTogether,
                                       tooltip: 'Watch together',
                                       active: WatchTogetherService.to.role.value != TogetherRole.none,
+                                    ),
+                                  ),
+                                if (!controller.isPrivate)
+                                  Obx(
+                                    () => _IconAction(
+                                      icon: Icons.tv_rounded,
+                                      onTap: controller.playOnTv,
+                                      tooltip: 'Play on TV',
+                                      active: TvLinkService.to.active,
                                     ),
                                   ),
                                 _IconAction(icon: Icons.audiotrack_rounded, onTap: controller.pickAudioTrack, tooltip: 'Audio'),

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:toomu/app/core/utils/host_os.dart';
 import 'package:toomu/app/core/utils/subtitles.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -166,6 +167,14 @@ void main() {
 
     test('a missing folder finds nothing instead of throwing', () {
       expect(Subtitles.sidecarsOf('${dir.path}/gone/Clip.mp4'), isEmpty);
+    });
+
+    test('a video at a Windows path (backslashes only) finds nothing instead of throwing', () {
+      HostOs.override = 'windows';
+      addTearDown(() => HostOs.override = null);
+      expect(Subtitles.sidecarsOf(r'C:\Videos\Gone\Clip.mp4'), isEmpty);
+      expect(Subtitles.sidecarPath(r'C:\Films.2024\Clip', 'en'), r'C:\Films.2024\Clip.en.srt');
+      expect(Subtitles.sidecarsOf('Clip.mp4'), isA<List<String>>(), reason: 'no folder in the name at all');
     });
   });
 }

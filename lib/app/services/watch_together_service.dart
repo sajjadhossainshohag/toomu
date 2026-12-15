@@ -13,6 +13,7 @@ import '../modules/watch_together/together_session.dart';
 import '../modules/youtube/controllers/youtube_controller.dart';
 import '../routes/app_pages.dart';
 import '../widgets/app_snackbar.dart';
+import 'tv_link_service.dart';
 import 'video_session_service.dart';
 
 enum TogetherRole { none, host, guest }
@@ -23,6 +24,10 @@ class WatchTogetherService extends GetxService {
       Get.isRegistered<WatchTogetherService>() ? Get.find() : Get.put(WatchTogetherService(), permanent: true);
 
   final role = TogetherRole.none.obs;
+
+  /// Tests: the room's port (0 = any free one) instead of [WatchTogether.ports].
+  @visibleForTesting
+  static int? debugPort;
 
   /// Host: this phone's addresses on the network (a friend can type one when searching finds nothing).
   final addresses = <String>[].obs;
@@ -58,11 +63,13 @@ class WatchTogetherService extends GetxService {
     if (role.value != TogetherRole.none || !canHost) return;
     final room = RoomHost(deviceName);
     try {
-      await room.start();
+      await room.start(port: debugPort);
     } catch (e) {
       showSnack('Watch together', "Couldn't start the room: $e");
       return;
     }
+    // The video comes back from a TV first (TV Link): the room follows this phone's player.
+    await _endTvLink(resume: true);
     room.guestNames.addListener(() => friends.assignAll(room.guestNames.value));
     addresses.assignAll(await RoomFinder.ownAddresses());
     _host = HostSession(room, _AppPlayer(_session));
@@ -82,6 +89,7 @@ class WatchTogetherService extends GetxService {
       debugPrint('[Together] join $address:$port failed: $e');
       return false;
     }
+    await _endTvLink(resume: false); // the room says what plays
     _link = link;
     link.hostName.addListener(() => hostName.value = link.hostName.value);
     link.guestNames.addListener(
@@ -102,6 +110,12 @@ class WatchTogetherService extends GetxService {
   Future<bool> joinAddress(String address) async {
     final found = await RoomFinder.scan(hosts: [address.trim()], kind: RoomKind.watch);
     return found.isNotEmpty && await join(found.first.address, found.first.port);
+  }
+
+  /// A TV playing this phone's video (TV Link) couldn't follow the room, and a paused phone would hold the
+  /// room's friends paused: the room takes over.
+  static Future<void> _endTvLink({required bool resume}) async {
+    if (Get.isRegistered<TvLinkService>() && TvLinkService.to.active) await TvLinkService.to.stop(resume: resume);
   }
 
   Future<void> leave() async {

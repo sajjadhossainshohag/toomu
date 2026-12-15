@@ -31,6 +31,7 @@ import '../../../core/utils/subtitles.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' show ClosedCaptionTrackInfo;
 import '../../../core/utils/chapters.dart';
 import '../../watch_together/views/watch_together_sheet.dart';
+import '../../tv_link/views/tv_link_sheet.dart';
 
 /// What to play: a list (e.g. a folder) and where to start.
 class VideoPlaylist {
@@ -656,6 +657,13 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     }
   }
 
+  /// The video ended on a TV (TV Link; the phone's own player is paused): the next one, as when it ends here.
+  Future<void> endedOnTv() async {
+    if (items.isEmpty) return;
+    if (!_session.private) _resume.save(current.resumeKey, duration.value, duration.value); // finished
+    if (hasNext || (current.youtubeId != null && _settings.videoAutoplayNext.value && canSkipNext)) await next();
+  }
+
   Future<void> next() async {
     if (!hasNext) {
       // A YouTube video on its own: the first Up next video, like YouTube.
@@ -904,6 +912,13 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   Future<void> watchTogether() async {
     _hideTimer?.cancel();
     await WatchTogetherSheet.show(fromPlayer: true);
+    _scheduleHide();
+  }
+
+  /// Play on TV: the video goes to a TV's (or laptop's) browser on the same Wi-Fi; this becomes its remote.
+  Future<void> playOnTv() async {
+    _hideTimer?.cancel();
+    await TvLinkSheet.show();
     _scheduleHide();
   }
 

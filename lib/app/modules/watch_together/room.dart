@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+
+import '../../core/utils/lan_http.dart';
 
 /// Watch together, nearby: one phone hosts a room on the Wi-Fi (or its own hotspot), friends' phones join it and
 /// play the same video in step. No server: the host runs a small HTTP server ([RoomHost]); guests find it on the
@@ -214,24 +216,15 @@ class RoomHost {
 
   /// Starts on the first free port of [WatchTogether.ports] (or [port], for tests).
   Future<int> start({int? port}) async {
-    Object? last;
-    for (final p in port == null ? WatchTogether.ports : [port]) {
-      try {
-        final server = _server = await HttpServer.bind(InternetAddress.anyIPv4, p);
-        server.listen(_handle, onError: (Object e) => debugPrint('[Together] server: $e'));
-        return server.port;
-      } on SocketException catch (e) {
-        last = e;
-      }
-    }
-    throw last ?? StateError('no port');
+    final server = _server = await LanHttp.bind(WatchTogether.ports, _handle, port: port, tag: 'Together');
+    return server.port;
   }
 
   /// What the room watches now. For files, [filePath] is the host's file; guests get a random link to it.
   void load(WatchMedia media, {String? filePath}) {
     if (filePath != null) {
       _file = filePath;
-      final token = List.generate(16, (_) => Random.secure().nextInt(16).toRadixString(16)).join();
+      final token = LanHttp.token(8);
       media = WatchMedia.file('${WatchTogether.mediaPath}$token', media.title);
     } else {
       _file = null;
@@ -281,12 +274,7 @@ class RoomHost {
     }
   }
 
-  /// A link may be closing (a friend leaving, the room ending): that is no error.
-  static void _send(WebSocket ws, String text) {
-    try {
-      if (ws.closeCode == null) ws.add(text);
-    } catch (_) {}
-  }
+  static void _send(WebSocket ws, String text) => LanHttp.send(ws, text);
 
   Future<void> _handle(HttpRequest req) async {
     final path = req.uri.path;
@@ -299,7 +287,7 @@ class RoomHost {
       } else if (path == WatchTogether.syncPath && WebSocketTransformer.isUpgradeRequest(req)) {
         _join(await WebSocketTransformer.upgrade(req));
       } else if (path.startsWith(WatchTogether.mediaPath) && _media?.path == path && _file != null) {
-        await serveFile(req, File(_file!));
+        await LanHttp.serveFile(req, File(_file!));
       } else {
         req.response.statusCode = HttpStatus.notFound;
         await req.response.close();
@@ -385,61 +373,6 @@ class RoomHost {
     await _server?.close(force: true);
     _server = null;
     await dropLinks();
-  }
-
-  /// [file] with HTTP ranges: guests' players read it piece by piece and seek in it.
-  @visibleForTesting
-  static Future<void> serveFile(HttpRequest req, File file) async {
-    final res = req.response;
-    final length = await file.length();
-    res.headers
-      ..set(HttpHeaders.acceptRangesHeader, 'bytes')
-      ..contentType = _contentType(file.path);
-    var start = 0, end = length - 1;
-    final range = RegExp(r'bytes=(\d*)-(\d*)').firstMatch(req.headers.value(HttpHeaders.rangeHeader) ?? '');
-    if (range != null) {
-      final a = int.tryParse(range[1]!), b = int.tryParse(range[2]!);
-      if (a == null && b != null) {
-        start = max(0, length - b);
-      } else {
-        start = a ?? 0;
-        if (b != null) end = min(b, length - 1);
-      }
-      if (start >= length || start > end) {
-        res
-          ..statusCode = HttpStatus.requestedRangeNotSatisfiable
-          ..headers.set(HttpHeaders.contentRangeHeader, 'bytes */$length');
-        await res.close();
-        return;
-      }
-      res
-        ..statusCode = HttpStatus.partialContent
-        ..headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$length');
-    }
-    res.contentLength = end - start + 1;
-    if (req.method == 'HEAD') {
-      await res.close();
-      return;
-    }
-    await res.addStream(file.openRead(start, end + 1));
-    await res.close();
-  }
-
-  static ContentType _contentType(String path) {
-    final ext = path.split('.').last.toLowerCase();
-    return switch (ext) {
-      'mp4' || 'm4v' => ContentType('video', 'mp4'),
-      'mkv' => ContentType('video', 'x-matroska'),
-      'webm' => ContentType('video', 'webm'),
-      'mov' => ContentType('video', 'quicktime'),
-      'avi' => ContentType('video', 'x-msvideo'),
-      'mp3' => ContentType('audio', 'mpeg'),
-      'm4a' || 'aac' => ContentType('audio', 'mp4'),
-      'flac' => ContentType('audio', 'flac'),
-      'ogg' || 'oga' || 'opus' => ContentType('audio', 'ogg'),
-      'wav' => ContentType('audio', 'wav'),
-      _ => ContentType.binary,
-    };
   }
 }
 
@@ -669,15 +602,7 @@ class RoomGuest {
   }
 }
 
-Map? _decode(Object? data) {
-  if (data is! String) return null;
-  try {
-    final m = jsonDecode(data);
-    return m is Map ? m : null;
-  } catch (_) {
-    return null;
-  }
-}
+Map? _decode(Object? data) => LanHttp.decode(data);
 
 /// A room found on the network.
 @immutable
@@ -724,17 +649,7 @@ abstract class RoomFinder {
   }
 
   /// This phone's own addresses on local networks (Wi-Fi, hotspot), for the host to show.
-  static Future<List<String>> ownAddresses() async {
-    final out = <String>[];
-    try {
-      for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
-        for (final a in i.addresses) {
-          if (isLocal(a.address)) out.add(a.address);
-        }
-      }
-    } catch (_) {}
-    return out;
-  }
+  static Future<List<String>> ownAddresses() => LanHttp.ownAddresses();
 
   /// Every other address of the /24 networks this phone is on.
   static Future<List<String>> localNeighbours() async => [
@@ -750,9 +665,5 @@ abstract class RoomFinder {
   }
 
   /// Private (home, office, hotspot) addresses: 10.x, 172.16-31.x, 192.168.x.
-  static bool isLocal(String a) {
-    final p = a.split('.').map(int.tryParse).toList();
-    if (p.length != 4 || p.contains(null)) return false;
-    return p[0] == 10 || (p[0] == 172 && p[1]! >= 16 && p[1]! <= 31) || (p[0] == 192 && p[1] == 168);
-  }
+  static bool isLocal(String a) => LanHttp.isLocal(a);
 }
