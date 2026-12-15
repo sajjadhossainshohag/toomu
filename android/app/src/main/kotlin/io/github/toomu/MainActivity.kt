@@ -732,6 +732,8 @@ class MainActivity : AudioServiceFragmentActivity() {
                                             "importance" to it.importance,
                                             "rssKb" to it.rss,
                                             "process" to it.processName,
+                                            // One crash can come as two records of the same process (HONOR, Android 17).
+                                            "pid" to it.pid,
                                             "trace" to trace?.text(),
                                         )
                                     }
@@ -820,7 +822,9 @@ class MainActivity : AudioServiceFragmentActivity() {
     /** Android 12+: where a native crash happened, from its tombstone. */
     private fun nativeTrace(exit: android.app.ApplicationExitInfo): Tombstone.Summary? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        if (exit.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) return null
+        // A crash's tombstone may hang on its "stopped by a signal" (SIGABRT/SIGSEGV) record instead.
+        if (exit.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE &&
+            exit.reason != android.app.ApplicationExitInfo.REASON_SIGNALED) return null
         return runCatching { exit.traceInputStream?.use { Tombstone.summarize(it.readBytes()) } }.getOrNull()
     }
 

@@ -51,15 +51,36 @@ class DiagnosticsService extends GetxService {
   static const _channel = MethodChannel('toomu/diagnostics');
   static const _exitsSeenKey = 'diagnostics_exits_seen';
 
+  /// Set (to when it started) while a video plays decoded by the phone's hardware decoder, removed when it
+  /// stops, pauses, turns its picture off or ends: a run that died with it still set died during such playback.
+  static const hardwareVideoKey = 'diagnostics_hw_video';
+
+  /// Called by the video session whenever hardware-decoded playback starts or stops; writes only on a change.
+  static void hardwareVideo(bool on) {
+    if (!Get.isRegistered<StorageService>(tag: StorageService.logsBox)) return;
+    final box = StorageService.logs;
+    final since = box.read<int>(hardwareVideoKey);
+    if (on && since == null) {
+      box.write(hardwareVideoKey, DateTime.now().millisecondsSinceEpoch);
+    } else if (!on && since != null) {
+      box.remove(hardwareVideoKey);
+    }
+  }
+
   @visibleForTesting
   Future<void> logExits() async {
     try {
       final since = _storage.read<int>(_exitsSeenKey) ?? 0;
-      final exits = (await _channel.invokeListMethod<Map>('exitsSince', {'since': since})) ?? const [];
+      // Read once: from now on it belongs to this run.
+      final videoSince = _storage.read<int>(hardwareVideoKey);
+      if (videoSince != null) await _storage.remove(hardwareVideoKey);
+      final records = (await _channel.invokeListMethod<Map>('exitsSince', {'since': since})) ?? const [];
+      final exits = mergeByProcess(records);
       for (final e in exits.reversed) {
         add(exitLine(e));
       }
-      if (exits.any(decoderCrash) && Get.isRegistered<SettingsService>()) {
+      bool duringVideo(Map e) => videoSince != null && (e['time'] as int) >= videoSince && crashDuringVideo(e);
+      if (exits.any((e) => decoderCrash(e) || duringVideo(e)) && Get.isRegistered<SettingsService>()) {
         final settings = SettingsService.to;
         if (settings.hardwareDecoding) {
           settings.noteDecoderCrash();
@@ -67,8 +88,8 @@ class DiagnosticsService extends GetxService {
               '(hardware again after a system update)');
         }
       }
-      if (exits.isNotEmpty) {
-        await _storage.write(_exitsSeenKey, exits.map((e) => e['time'] as int).reduce(max));
+      if (records.isNotEmpty) {
+        await _storage.write(_exitsSeenKey, records.map((e) => e['time'] as int).reduce(max));
       }
     } catch (e) {
       add('[Exit] unknown: $e');
@@ -109,6 +130,51 @@ class DiagnosticsService extends GetxService {
   static bool decoderCrash(Map e) {
     final trace = e['trace'] as String? ?? '';
     return e['reason'] == 5 && RegExp(r'MediaCodec|libstagefright|libcodec2|CCodec').hasMatch(trace);
+  }
+
+  /// A crash (native, or killed by an abort / bad memory access) while hardware-decoded video played, with no
+  /// tombstone or one that doesn't point at another part (the player's own libmpv, Flutter, the app's code):
+  /// counted as the decoder's. Seen on a HONOR ELI-AN00 (Android 17): SIGABRT mid-movie with no readable
+  /// tombstone, the same movie's next crash plainly inside MediaCodec.
+  static bool crashDuringVideo(Map e) {
+    final reason = e['reason'];
+    final status = e['status'] as int? ?? 0;
+    final crashed = reason == 5 || (reason == 2 && const {6, 7, 11}.contains(status));
+    if (!crashed) return false;
+    final trace = e['trace'] as String? ?? '';
+    return !RegExp(r'libmpv|libflutter|libapp\.so|libmediakit|ta\.c|talloc').hasMatch(trace);
+  }
+
+  /// One record per process: some phones (HONOR, Android 17) report one crash twice, as "stopped by a signal"
+  /// (SIGABRT, in front, its real memory) and as "native crash" (signal 0, in background, after it was torn
+  /// down). Kept: the native crash with the signal, the frontmost importance, the most memory, any tombstone.
+  @visibleForTesting
+  static List<Map> mergeByProcess(List<Map> records) {
+    final out = <Map>[];
+    final byPid = <int, int>{};
+    for (final r in records) {
+      final pid = r['pid'] as int? ?? 0;
+      final at = pid == 0 ? null : byPid[pid];
+      if (at == null) {
+        if (pid != 0) byPid[pid] = out.length;
+        out.add(r);
+        continue;
+      }
+      final a = out[at];
+      int status(Map m) => m['status'] as int? ?? 0;
+      String? text(String k) => [a[k], r[k]].whereType<String>().where((s) => s.isNotEmpty).firstOrNull;
+      out[at] = {
+        ...a,
+        'time': min(a['time'] as int, r['time'] as int),
+        'reason': a['reason'] == 5 || r['reason'] == 5 ? 5 : a['reason'],
+        'status': status(a) != 0 ? status(a) : status(r),
+        'importance': min(a['importance'] as int? ?? 1000, r['importance'] as int? ?? 1000),
+        'rssKb': max(a['rssKb'] as int? ?? 0, r['rssKb'] as int? ?? 0),
+        'description': text('description'),
+        'trace': text('trace'),
+      };
+    }
+    return out;
   }
 
   static String exitLine(Map e) {

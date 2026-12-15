@@ -181,6 +181,7 @@ class VideoSessionService extends GetxService {
       player.stream.log.listen((l) => mpvLog('[mpv] ${l.level} ${l.prefix}: ${l.text.trim()}')),
       player.stream.playing.listen((v) {
         playing.value = _active && v;
+        _markHardwareVideo();
         syncMedia();
       }),
       player.stream.duration.listen((_) => syncMedia()),
@@ -304,6 +305,7 @@ class VideoSessionService extends GetxService {
     final on = _videoWanted && !audioOnly.value;
     if (!_active || _videoOff == !on) return;
     _videoOff = !on;
+    _markHardwareVideo();
     final debug = debugVideoTrack;
     if (debug != null) return debug(on);
     player.setVideoTrack(on ? VideoTrack.auto() : VideoTrack.no());
@@ -313,6 +315,29 @@ class VideoSessionService extends GetxService {
   int _badTimestamps = 0;
   static const _softwareAfter = 30;
   String? _hwdecBefore;
+
+  /// This video fell back to the CPU ([_softwareDecode]).
+  bool _softwareNow = false;
+
+  /// Keeps DiagnosticsService's marker while the phone's hardware decoder is at work (Android, a video
+  /// playing with its picture on), so a crash with no tombstone in that time is put down to the decoder.
+  void _markHardwareVideo() => DiagnosticsService.hardwareVideo(hardwareVideoPlaying(
+        android: Platform.isAndroid,
+        hardware: _androidHwdecNow != 'no' && !_softwareNow,
+        active: _active,
+        playing: playing.value,
+        pictureOn: !_videoOff,
+      ));
+
+  @visibleForTesting
+  static bool hardwareVideoPlaying({
+    required bool android,
+    required bool hardware,
+    required bool active,
+    required bool playing,
+    required bool pictureOn,
+  }) =>
+      android && hardware && active && playing && pictureOn;
 
   @visibleForTesting
   void Function(String hwdec)? debugHwdec;
@@ -345,6 +370,8 @@ class VideoSessionService extends GetxService {
 
   Future<void> _softwareDecode() async {
     debugPrint('[Video] $_softwareAfter broken frame timestamps: software decoding for this video');
+    _softwareNow = true;
+    _markHardwareVideo();
     final debug = debugHwdec;
     if (debug != null) return debug('no');
     final mpv = _player?.platform;
@@ -507,6 +534,7 @@ class VideoSessionService extends GetxService {
     }
     final mpv = p.platform;
     _badTimestamps = 0;
+    _softwareNow = false;
     // Android: the decoder Settings asks for (also undoes the software fallback of the last video).
     final hwdec = Platform.isAndroid ? _androidHwdecNow : _hwdecBefore;
     _hwdecBefore = null;
@@ -694,6 +722,7 @@ class VideoSessionService extends GetxService {
     // _videoOff stays: mpv keeps video off for later files too, so the next video must turn it back on.
     _player?.stop();
     _outsideBuild(() => playing.value = false);
+    DiagnosticsService.hardwareVideo(false);
   }
 
   /// The player screen attaches while it is being built (its controller is
