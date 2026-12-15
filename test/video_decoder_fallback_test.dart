@@ -97,6 +97,21 @@ void main() {
     );
   });
 
+  test('the health line shows the open files, so a movie running out of them shows in Diagnostics', () {
+    expect(
+      VideoSessionService.healthLine(
+        after: '20 min',
+        hwdec: 'no',
+        dropped: '0',
+        decoderDropped: '0',
+        memoryMb: 400,
+        heat: 'normal',
+        files: 'open files 28800/32768 (sync_file 28400, dmabuf 150, socket 60)',
+      ),
+      endsWith('phone normal; open files 28800/32768 (sync_file 28400, dmabuf 150, socket 60)'),
+    );
+  });
+
   test('Android decodes in hardware without drawing straight into the video surface', () {
     // mpv's direct path (hwdec=mediacodec) starts before Toomu's surface exists ("Both surface and native_window
     // are NULL", "Failed to flush codec") and was running when long videos crashed after 20-50 minutes.

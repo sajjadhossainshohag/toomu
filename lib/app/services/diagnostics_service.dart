@@ -7,6 +7,7 @@ import 'package:get/get.dart';
 
 import '../core/utils/device_profile.dart';
 import '../core/utils/frame_stats.dart';
+import '../core/utils/open_files.dart';
 import 'settings_service.dart';
 import 'storage_service.dart';
 
@@ -42,6 +43,9 @@ class DiagnosticsService extends GetxService {
           '(SDK ${i.version.sdkInt}), ${i.supportedAbis.join('/')}, '
           '${i.physicalRamSize} MB RAM${DeviceProfile.lowEnd ? ' (low-end mode)' : ''}');
       unawaited(logExits());
+      // How many files the app may open: a video leaking one per frame (Flutter's texture fences) hits it.
+      final files = OpenFiles.limitsLine();
+      if (files != null) add('[Files] $files');
     }
     // "[Display] 120 Hz", then "[Perf] …" frame times every 10 minutes while shown and when hidden.
     FrameStatsLog.start();
