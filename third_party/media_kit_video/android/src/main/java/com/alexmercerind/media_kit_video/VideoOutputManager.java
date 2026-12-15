@@ -55,6 +55,15 @@ public class VideoOutputManager {
         }
     }
 
+    // Toomu patch: see VideoOutput.refresh.
+    public void refresh(long handle) {
+        synchronized (lock) {
+            if (videoOutputs.containsKey(handle)) {
+                Objects.requireNonNull(videoOutputs.get(handle)).refresh();
+            }
+        }
+    }
+
     public void setSurfaceSize(long handle, int width, int height) {
         synchronized (lock) {
             Log.i(TAG, String.format(Locale.ENGLISH, "com.alexmercerind.media_kit_video.VideoOutputManager.setSurfaceSize: %d %d %d", handle, width, height));

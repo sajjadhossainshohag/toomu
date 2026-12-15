@@ -60,6 +60,13 @@ public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler {
                 result.success(null);
                 break;
             }
+            // Toomu patch: a new picture surface for the same player (VideoOutput.refresh).
+            case "VideoOutputManager.Refresh": {
+                final long handle = Long.parseLong(call.argument("handle"));
+                videoOutputManager.refresh(handle);
+                result.success(null);
+                break;
+            }
             case "VideoOutputManager.Dispose": {
                 final long handle = Long.parseLong(call.argument("handle"));
                 videoOutputManager.dispose(handle);

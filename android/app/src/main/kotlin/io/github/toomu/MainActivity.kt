@@ -750,6 +750,18 @@ class MainActivity : AudioServiceFragmentActivity() {
                     applyDisplayRate()
                     result.success(mapOf("line" to displayLine, "hz" to currentDisplay()?.refreshRate?.toDouble()))
                 }
+                // Closes what only Java's garbage collector closes: Flutter 3.41's video texture leaves each frame's
+                // SyncFence (a sync_file descriptor) to it (flutter/flutter#188161), and a movie otherwise runs the
+                // app out of files ("status=-24"). Called by the video session when the count climbs.
+                "collectGarbage" -> {
+                    io.execute {
+                        runCatching {
+                            Runtime.getRuntime().gc()
+                            System.runFinalization()
+                        }
+                        main.post { result.success(null) }
+                    }
+                }
                 "thermal" -> {
                     val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
                     result.success(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) pm.currentThermalStatus else -1)

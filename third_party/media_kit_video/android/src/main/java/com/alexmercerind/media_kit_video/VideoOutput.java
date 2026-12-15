@@ -90,6 +90,27 @@ public class VideoOutput implements TextureRegistry.SurfaceProducer.Callback {
         }
     }
 
+    /**
+     * Toomu patch: a new picture surface (a new ImageReader; Flutter closes the old one once its frames are
+     * shown), passed to mpv as a new --wid. The app's last resort when its open-file count keeps climbing while a
+     * video plays: Flutter 3.41's ImageReaderSurfaceProducer leaves each frame's SyncFence open until Java's GC
+     * runs (flutter/flutter#188161, fixed in Flutter 3.44.7), which the app answers with a GC first.
+     */
+    public void refresh() {
+        synchronized (lock) {
+            try {
+                final long previous = wid;
+                surfaceProducer.getForcedNewSurface();
+                onSurfaceAvailable();
+                if (previous != 0 && previous != wid) {
+                    handler.postDelayed(() -> deleteGlobalObjectRef(previous), 5000);
+                }
+            } catch (Throwable e) {
+                Log.e(TAG, "refresh", e);
+            }
+        }
+    }
+
     @Override
     public void onSurfaceAvailable() {
         synchronized (lock) {

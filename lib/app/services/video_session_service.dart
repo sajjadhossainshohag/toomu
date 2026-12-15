@@ -12,6 +12,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../core/utils/youtube_loudness.dart';
 import '../core/utils/device_profile.dart';
 import '../core/utils/host_os.dart';
+import '../core/utils/open_files.dart';
 import '../core/utils/subtitles.dart';
 import '../data/models/video_item.dart';
 import '../data/models/youtube_stream.dart';
@@ -177,6 +178,8 @@ class VideoSessionService extends GetxService {
           : const VideoControllerConfiguration(),
     );
     _configure(_player!);
+    // Android: the open-file count once a minute while a video plays (see [checkOpenFiles]).
+    if (Platform.isAndroid) _filesTimer ??= Timer.periodic(const Duration(minutes: 1), (_) => checkOpenFiles());
     _subs.addAll([
       player.stream.log.listen((l) => mpvLog('[mpv] ${l.level} ${l.prefix}: ${l.text.trim()}')),
       player.stream.playing.listen((v) {
@@ -495,9 +498,63 @@ class VideoSessionService extends GetxService {
         decoderDropped: await mpv.getProperty('decoder-frame-drop-count'),
         memoryMb: ProcessInfo.currentRss >> 20,
         heat: await DiagnosticsService.heatNow(),
+        files: Platform.isAndroid ? (await OpenFiles.count())?.line : null,
       ));
     } catch (e) {
       debugPrint('[Video] health unknown: $e');
+    }
+  }
+
+  Timer? _filesTimer;
+  final _filesGuard = OpenFilesGuard();
+  int _collects = 0;
+  static const _diagnostics = MethodChannel('toomu/diagnostics');
+  static const _mediaKitVideo = MethodChannel('com.alexmercerind/media_kit_video');
+
+  /// Once a minute while a video plays (Android): counts the app's open files and steps in before the app runs
+  /// out of them. Flutter 3.41's video texture leaves one file (the frame's sync fence) open per video frame
+  /// until Java's garbage collector runs (flutter/flutter#188161), and a HONOR phone on Android 17 was aborted
+  /// ~22 minutes into every movie ("acquireNextBufferLocked failed to apply transaction. status=-24", too many
+  /// open files). A collection closes those fences; if the count still climbs, the picture gets a new surface.
+  Future<void> checkOpenFiles() async {
+    if (!_active || !playing.value || _checkingFiles) return;
+    _checkingFiles = true;
+    try {
+      final before = await OpenFiles.count();
+      if (before == null) return;
+      final step = _filesGuard.check(before.open, limit: before.limit, now: DateTime.now());
+      if (step == OpenFilesAction.none) return;
+      await _diagnostics.invokeMethod<void>('collectGarbage').catchError((Object _) {});
+      _collects++;
+      if (step == OpenFilesAction.refresh) {
+        await _refreshPicture();
+        debugPrint('[Video] ${before.line}: refreshed the picture');
+      }
+      // Logged the first time per video, and whenever collecting didn't help: not every minute of a movie.
+      await Future<void>.delayed(const Duration(seconds: 3));
+      final after = await OpenFiles.count();
+      if (after == null) return;
+      if (_collects == 1 || after.open > before.open * 0.8) {
+        debugPrint('[Video] ${before.line}: collected Java\'s leftovers → ${after.open} open');
+      }
+    } catch (e) {
+      debugPrint('[Video] open files check: $e');
+    } finally {
+      _checkingFiles = false;
+    }
+  }
+
+  bool _checkingFiles = false;
+
+  /// A new picture surface for the video (media_kit_video's `VideoOutputManager.Refresh`, Toomu's patch): a new
+  /// ImageReader, the old one closed once its frames are shown; mpv moves to the new surface at the same spot.
+  Future<void> _refreshPicture() async {
+    final p = _player;
+    if (p == null) return;
+    try {
+      await _mediaKitVideo.invokeMethod<void>('VideoOutputManager.Refresh', {'handle': (await p.handle).toString()});
+    } catch (e) {
+      debugPrint('[Video] picture refresh: $e');
     }
   }
 
@@ -509,10 +566,11 @@ class VideoSessionService extends GetxService {
     required String decoderDropped,
     required int memoryMb,
     required String heat,
+    String? files,
   }) {
     final decoder = hwdec.isEmpty || hwdec == 'no' ? 'software decoding (CPU)' : 'hardware decoding ($hwdec)';
     return '[Video] after $after: $decoder; frames dropped $dropped (late to the screen), '
-        '$decoderDropped (decoder too slow); app memory $memoryMb MB; phone $heat';
+        '$decoderDropped (decoder too slow); app memory $memoryMb MB; phone $heat${files == null ? '' : '; $files'}';
   }
 
   /// Opens [item] in the player (at [start] if given): a file, or a stream
@@ -533,6 +591,8 @@ class VideoSessionService extends GetxService {
           '(${exists ? '${(file.lengthSync() / 1048576).toStringAsFixed(1)} MB' : 'MISSING'})');
     }
     final mpv = p.platform;
+    _filesGuard.reset();
+    _collects = 0;
     _badTimestamps = 0;
     _softwareNow = false;
     // Android: the decoder Settings asks for (also undoes the software fallback of the last video).
