@@ -18,7 +18,14 @@ class DecodeSize {
   /// No side bigger than this (a full-screen picture on a large screen).
   static const maxSide = 1440;
 
-  static int _px(double logical, double dpr) => math.max(1, math.min(maxSide, (logical * dpr).ceil()));
+  /// Rounded up to a step (32 px, 64 above 256): each size is its own image-cache entry, so a box that changes by
+  /// a pixel (a Windows window dragged wider, the scale following it) would decode the picture again, and an
+  /// Image.network download it again, at every pixel of the drag.
+  static int _px(double logical, double dpr) {
+    final px = math.max(1, (logical * dpr).ceil());
+    final step = px <= 256 ? 32 : 64;
+    return math.min(maxSide, (px + step - 1) ~/ step * step);
+  }
 
   /// For a picture filling a [box] (logical pixels) with [BoxFit.cover].
   static DecodeSize cover(Size box, double dpr, {double aspect = 16 / 9}) {

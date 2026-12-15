@@ -14,10 +14,12 @@ object DisplayRate {
 
     /**
      * The mode to ask for: the fastest one at [current]'s resolution (a mode that changes the resolution
-     * is never picked), or null to leave the choice to the system (battery saver on, nothing known).
+     * is never picked), or null to leave the choice to the system (battery saver on, nothing known, or a
+     * picture-in-picture window: it is the screen's top window, so its request would hold the whole screen at
+     * the fastest rate while another app is in front).
      */
-    fun pick(modes: List<Mode>, current: Mode?, powerSave: Boolean): Mode? {
-        if (powerSave || current == null) return null
+    fun pick(modes: List<Mode>, current: Mode?, powerSave: Boolean, inPip: Boolean = false): Mode? {
+        if (powerSave || inPip || current == null) return null
         return modes
             .filter { it.width == current.width && it.height == current.height }
             .maxByOrNull { it.refreshRate }

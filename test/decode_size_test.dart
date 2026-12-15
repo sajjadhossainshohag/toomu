@@ -5,14 +5,14 @@ import 'package:toomu/app/core/utils/decode_size.dart';
 void main() {
   test('a 16:9 thumbnail in a 16:9 list box is decoded at the box width × the screen ratio', () {
     final d = DecodeSize.cover(const Size(160, 90), 3);
-    expect(d.width, 480);
+    expect(d.width, 512, reason: '480 px, rounded up to a 64 px step');
     expect(d.height, isNull, reason: 'the height follows the picture');
   });
 
   test('a wide thumbnail covering a square or upright box is bound by the height, so it stays sharp', () {
     // Music artwork: 48 px square with a YouTube thumbnail.
     final square = DecodeSize.cover(const Size.square(48), 2.75);
-    expect(square.height, 132);
+    expect(square.height, 160, reason: '132 px, rounded up to a 32 px step');
     expect(square.width, isNull);
     // Shorts tile 120 × 213: by the width it was decoded 360 px wide, 202 px tall for a 640 px tall tile.
     final upright = DecodeSize.cover(const Size(120, 213.3), 3);
@@ -21,12 +21,12 @@ void main() {
 
   test('a box a little taller than 16:9 still gets a covering height', () {
     // Download tile 84 × 56 (3:2): by the width a 16:9 picture came out 16% too short.
-    expect(DecodeSize.cover(const Size(84, 56), 3).height, 168);
+    expect(DecodeSize.cover(const Size(84, 56), 3).height, 192);
   });
 
   test('a picture shown whole is bound by the side that touches the box', () {
-    expect(DecodeSize.contain(const Size.square(16), 3).width, 48);
-    expect(DecodeSize.contain(const Size(100, 50), 2, aspect: 1).height, 100);
+    expect(DecodeSize.contain(const Size.square(16), 3).width, 64);
+    expect(DecodeSize.contain(const Size(100, 50), 2, aspect: 1).height, 128);
   });
 
   test('a full-screen picture is capped, and an unknown box decodes as it is', () {
@@ -47,5 +47,17 @@ void main() {
     }
     // In a 16:9 list box it is the box's width, as before.
     expect(DecodeSize.coverAnyShape(const Size(128, 72), 3).width, 384);
+  });
+
+  test('dragging the Windows window edge does not decode (or download) the picture again at every pixel', () {
+    // The audio-only cover fills the window; each size is its own image-cache entry.
+    final sizes = <int?>{
+      for (var w = 430.0; w <= 470; w++) DecodeSize.cover(Size(w, 860), 1.25, aspect: 0.4).width,
+    };
+    expect(sizes.length, lessThanOrEqualTo(2));
+    // Never smaller than the box: still sharp.
+    for (var w = 430.0; w <= 470; w++) {
+      expect(DecodeSize.cover(Size(w, 860), 1.25, aspect: 0.4).width! >= w * 1.25, isTrue);
+    }
   });
 }

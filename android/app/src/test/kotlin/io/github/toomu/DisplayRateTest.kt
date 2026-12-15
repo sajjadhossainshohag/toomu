@@ -34,6 +34,12 @@ class DisplayRateTest {
     }
 
     @Test
+    fun `a video in picture-in-picture leaves the screen's rate to the app in front`() {
+        // The PiP window is the top window: its 120 Hz request held the whole screen at 120 Hz over other apps.
+        assertNull(DisplayRate.pick(listOf(fhd60, fhd120), fhd60, powerSave = false, inPip = true))
+    }
+
+    @Test
     fun `a 60 Hz only phone picks its one mode`() {
         assertEquals(fhd60, DisplayRate.pick(listOf(fhd60), fhd60, powerSave = false))
         assertNull(DisplayRate.pick(emptyList(), null, powerSave = false))

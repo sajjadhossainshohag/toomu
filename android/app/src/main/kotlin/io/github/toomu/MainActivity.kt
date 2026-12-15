@@ -141,6 +141,9 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     // ------------------------------------------------------------ display refresh rate
 
+    private var diagnosticsChannel: MethodChannel? = null
+    private var sentRate = 0f
+
     /** The last "[Display] …" line (Dart reads the first one; later changes are sent to its log). */
     private var displayLine: String? = null
 
@@ -156,11 +159,13 @@ class MainActivity : AudioServiceFragmentActivity() {
         val modes = d.supportedModes.map { it.toRate() }
         val current = d.mode.toRate()
         val powerSave = (getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode
-        val picked = DisplayRate.pick(modes, current, powerSave)
+        val inPip = isInPictureInPictureMode
+        val picked = DisplayRate.pick(modes, current, powerSave, inPip)
         val id = picked?.id ?: 0
         if (window.attributes.preferredDisplayModeId != id) {
             window.attributes = window.attributes.also { it.preferredDisplayModeId = id }
         }
+        if (inPip) return // the log line stays the full-screen one
         val line = DisplayRate.line(modes, current, picked, powerSave)
         if (line != displayLine) {
             if (displayLine != null) videoChannel?.invokeMethod("log", line)
@@ -173,7 +178,15 @@ class MainActivity : AudioServiceFragmentActivity() {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
-            if (displayId == currentDisplay()?.displayId) applyDisplayRate()
+            val d = currentDisplay() ?: return
+            if (displayId != d.displayId) return
+            applyDisplayRate()
+            // The frame budget of "[Perf]" follows the rate the screen runs at now.
+            val hz = d.refreshRate
+            if (hz != sentRate) {
+                sentRate = hz
+                diagnosticsChannel?.invokeMethod("displayRate", hz.toDouble())
+            }
         }
     }
 
@@ -396,6 +409,7 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        applyDisplayRate() // PiP hands the rate back to the system; full screen asks for the fastest again
         videoChannel?.invokeMethod("pipChanged", isInPictureInPictureMode)
     }
 
@@ -659,7 +673,8 @@ class MainActivity : AudioServiceFragmentActivity() {
             }
         }
 
-        MethodChannel(messenger, "toomu/diagnostics").setMethodCallHandler { call, result ->
+        diagnosticsChannel = MethodChannel(messenger, "toomu/diagnostics")
+        diagnosticsChannel!!.setMethodCallHandler { call, result ->
             when (call.method) {
                 // Why earlier runs ended (Android 11+): native crashes and the system's kills never reach the
                 // app's own log.

@@ -73,10 +73,18 @@ class FrameStatsLog with WidgetsBindingObserver {
     if (_running != null) return;
     final log = _running = FrameStatsLog._();
     SchedulerBinding.instance.addTimingsCallback(log._onTimings);
+    if (Platform.isAndroid) _channel.setMethodCallHandler((call) => onPlatformCall(log.stats, call));
     WidgetsBinding.instance.addObserver(log);
     unawaited(log._readRate(logLine: true));
     final state = WidgetsBinding.instance.lifecycleState;
     if (state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive) log._shownAgain();
+  }
+
+  /// MainActivity's calls: `displayRate` when the screen's rate changes (battery saver, heat, another mode),
+  /// so the frames from then on are judged by the new refresh, not the one read when the window began.
+  @visibleForTesting
+  static Future<void> onPlatformCall(FrameStats stats, MethodCall call) async {
+    if (call.method == 'displayRate') stats.hz = (call.arguments as num?)?.toDouble() ?? 60;
   }
 
   void _onTimings(List<FrameTiming> timings) {
