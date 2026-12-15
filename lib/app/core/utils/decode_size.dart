@@ -28,6 +28,14 @@ class DecodeSize {
         : DecodeSize._(width: _px(box.width, dpr));
   }
 
+  /// For a picture of unknown shape filling a [box] with [BoxFit.cover], from upright up to [widest] (a phone's
+  /// own videos are often 9:16): bound by a width that covers the box at every shape in between, as a 16:9
+  /// picture's height and an upright one's width.
+  static DecodeSize coverAnyShape(Size box, double dpr, {double widest = 16 / 9}) {
+    if (box.width <= 0 || box.height <= 0 || !box.isFinite) return const DecodeSize._();
+    return DecodeSize._(width: _px(math.max(box.width, box.height * widest), dpr));
+  }
+
   /// For a picture shown whole inside a [box] ([BoxFit.contain]): bound by the side that touches the box.
   static DecodeSize contain(Size box, double dpr, {double aspect = 1}) {
     if (box.width <= 0 || box.height <= 0 || !box.isFinite) return const DecodeSize._();
@@ -44,6 +52,9 @@ extension DecodeSizeContext on BuildContext {
   /// [DecodeSize.cover] on this screen.
   DecodeSize decodeCover(Size box, {double aspect = 16 / 9}) =>
       DecodeSize.cover(box, MediaQuery.devicePixelRatioOf(this), aspect: aspect);
+
+  /// [DecodeSize.coverAnyShape] on this screen.
+  DecodeSize decodeCoverAnyShape(Size box) => DecodeSize.coverAnyShape(box, MediaQuery.devicePixelRatioOf(this));
 
   /// [DecodeSize.contain] on this screen.
   DecodeSize decodeContain(Size box, {double aspect = 1}) =>

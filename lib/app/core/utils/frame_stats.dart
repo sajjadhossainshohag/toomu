@@ -98,8 +98,11 @@ class FrameStatsLog with WidgetsBindingObserver {
       } catch (_) {}
     }
     if (hz == null) {
-      final views = WidgetsBinding.instance.platformDispatcher.views;
-      hz = views.isEmpty ? null : views.first.display.refreshRate;
+      // FlutterView.display throws when the embedder hasn't told Flutter about its screens.
+      try {
+        final views = WidgetsBinding.instance.platformDispatcher.views;
+        hz = views.isEmpty ? null : views.first.display.refreshRate;
+      } catch (_) {}
     }
     stats.hz = hz ?? 60;
   }

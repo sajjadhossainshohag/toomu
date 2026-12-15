@@ -119,6 +119,42 @@ void main() {
     expect(rebuilt.map((e) => e.widget).whereType<VideoPlayerView>(), isEmpty);
   });
 
+  /// A 15 s clip at 0:05, paused, the controls up: short enough that the bar glides between reports.
+  Future<_FakePlayback> openClip(WidgetTester tester) async {
+    final c = await openVideo(tester);
+    c.chapters.clear();
+    c
+      ..duration.value = const Duration(seconds: 15)
+      ..position.value = const Duration(seconds: 5);
+    await tester.pump();
+    return c;
+  }
+
+  double barMs(WidgetTester tester) => tester.widget<Slider>(find.byType(Slider)).value;
+
+  testWidgets('a short clip played again after a pause does not jump a second ahead', (tester) async {
+    final c = await openClip(tester);
+    await tester.pump(const Duration(seconds: 5)); // paused a while: no report, no frame
+    c.playing.value = true;
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(barMs(tester), lessThan(5100), reason: 'about 40 ms of play, not the second the pause lasted past');
+    c.playing.value = false;
+    await tester.pump();
+  });
+
+  testWidgets('a short clip paused between reports shows where it stopped, not where the glide was', (tester) async {
+    final c = await openClip(tester);
+    c.playing.value = true;
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(barMs(tester), greaterThan(5000), reason: 'it glides while playing');
+    c.playing.value = false; // the player stopped at its last report
+    await tester.pump();
+    expect(barMs(tester), 5000);
+  });
+
   test('a long video is not redrawn between position reports; a short clip glides a pixel at a time', () {
     // 20 minutes on a 1000 px track: a report (0.1 s) moves the bar 0.08 px.
     expect(SeekGlide.every(total: const Duration(minutes: 20), trackPixels: 1000, rate: 1), isNull);

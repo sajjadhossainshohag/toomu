@@ -196,8 +196,8 @@ class _VideoMiniBar extends StatelessWidget {
                             : Image.memory(
                                 snap.data!,
                                 fit: BoxFit.cover,
-                                cacheWidth: context.decodeCover(Size(64 * scale, 40 * scale)).width,
-                                cacheHeight: context.decodeCover(Size(64 * scale, 40 * scale)).height,
+                                // A phone's own video can be upright: bound so any shape still covers.
+                                cacheWidth: context.decodeCoverAnyShape(Size(64 * scale, 40 * scale)).width,
                                 gaplessPlayback: true,
                               ),
                       ),

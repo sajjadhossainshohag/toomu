@@ -122,8 +122,8 @@ class _Thumb extends StatelessWidget {
                     : Image.memory(
                         snap.data!,
                         fit: BoxFit.cover,
-                        cacheWidth: context.decodeCover(Size(w, h)).width,
-                        cacheHeight: context.decodeCover(Size(w, h)).height,
+                        // The phone's own videos: upright ones too.
+                        cacheWidth: context.decodeCoverAnyShape(Size(w, h)).width,
                         gaplessPlayback: true,
                       ),
               )

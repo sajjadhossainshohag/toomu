@@ -517,7 +517,7 @@ class _SeekSliderState extends State<_SeekSlider> {
         controller.seekPreview,
         controller.inPip,
       ])
-        ever(rx, (_) => _syncGlide()),
+        ever(rx, (_) => _syncGlide(redraw: true)),
     ];
   }
 
@@ -528,14 +528,22 @@ class _SeekSliderState extends State<_SeekSlider> {
       controller.seekPreview.value == null &&
       !controller.inPip.value;
 
-  void _syncGlide() {
+  /// [redraw]: not called from a build, so a bar left ahead by a stopped glide can be drawn at its report.
+  void _syncGlide({bool redraw = false}) {
     if (!mounted) return;
     final every = _gliding
         ? SeekGlide.every(total: controller.duration.value, trackPixels: _trackPixels, rate: controller.rate.value)
         : null;
     if (every == _glideEvery) return;
+    final wasGliding = _glide != null;
     _glide?.cancel();
     _glideEvery = every;
+    // Gliding again (played after a pause, buffered): the time is counted from the next frame, not from the
+    // last report before the pause (the bar jumped a second ahead).
+    if (!wasGliding) _reported = null;
+    // Stopped (paused, buffering, controls hidden): the bar goes back to the last report instead of staying
+    // where the glide had taken it.
+    if (wasGliding && every == null && redraw) setState(() {});
     _glide = every == null
         ? null
         : Timer.periodic(every, (_) {

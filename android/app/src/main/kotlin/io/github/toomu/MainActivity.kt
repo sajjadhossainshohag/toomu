@@ -185,7 +185,14 @@ class MainActivity : AudioServiceFragmentActivity() {
         super.onResume()
         applyDisplayRate()
         (getSystemService(DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(displayChanges, main)
-        registerReceiver(powerSaveChanges, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        // Android 14+ throws on a receiver without an export flag unless every action is a protected
+        // broadcast; not exported still gets the system's broadcasts, so it is said either way.
+        val powerSave = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(powerSaveChanges, powerSave, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(powerSaveChanges, powerSave)
+        }
     }
 
     override fun onPause() {

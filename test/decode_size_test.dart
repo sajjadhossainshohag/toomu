@@ -35,4 +35,17 @@ void main() {
     expect((unknown.width, unknown.height), (null, null));
     expect(DecodeSize.cover(Size.zero, 3).width, isNull);
   });
+
+  test("a portrait phone video's thumbnail stays sharp in the mini bar's wide box", () {
+    // The mini bar's 64 × 40 box at 3×: a 9:16 thumbnail bound by the height came out 67 px wide for a 192 px box.
+    final d = DecodeSize.coverAnyShape(const Size(64, 40), 3);
+    expect(d.height, isNull);
+    const box = Size(192, 120);
+    for (final aspect in <double>[9 / 16, 3 / 4, 1, 16 / 9]) {
+      final w = d.width!.toDouble(), h = w / aspect;
+      expect(w >= box.width && h >= box.height, isTrue, reason: 'a $aspect picture covers the box');
+    }
+    // In a 16:9 list box it is the box's width, as before.
+    expect(DecodeSize.coverAnyShape(const Size(128, 72), 3).width, 384);
+  });
 }
