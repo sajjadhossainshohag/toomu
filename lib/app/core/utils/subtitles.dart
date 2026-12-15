@@ -3,6 +3,8 @@ import 'dart:ui' show Locale;
 
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import 'host_os.dart';
+
 abstract class Subtitles {
   static const _exts = {'srt', 'vtt', 'ass', 'ssa'};
   static final _lang = RegExp(r'^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$');
@@ -69,12 +71,14 @@ abstract class Subtitles {
 
   static List<String> sidecarsOf(String video) {
     final base = _base(video);
-    final dir = base.substring(0, base.lastIndexOf('/'));
-    final prefix = '${base.substring(dir.length + 1)}.';
+    final cut = _lastSeparator(base);
+    final dir = cut < 0 ? '.' : base.substring(0, cut);
+    final sep = cut < 0 ? '/' : base[cut];
+    final prefix = '${base.substring(cut + 1)}.';
     try {
       return [
         for (final f in Directory(dir).listSync().whereType<File>())
-          if (f.uri.pathSegments.last case final name when _isSidecar(name, prefix)) '$dir/$name',
+          if (f.uri.pathSegments.last case final name when _isSidecar(name, prefix)) cut < 0 ? name : '$dir$sep$name',
       ]..sort();
     } on FileSystemException {
       return const [];
@@ -91,7 +95,15 @@ abstract class Subtitles {
 
   static String _base(String path) {
     final dot = path.lastIndexOf('.');
-    return dot > path.lastIndexOf('/') ? path.substring(0, dot) : path;
+    return dot > _lastSeparator(path) ? path.substring(0, dot) : path;
+  }
+
+  /// Windows paths may use `\` (on Android and Linux it is a character a file name may have).
+  static int _lastSeparator(String path) {
+    final slash = path.lastIndexOf('/');
+    if (!HostOs.isWindows) return slash;
+    final back = path.lastIndexOf(r'\');
+    return back > slash ? back : slash;
   }
 
   static String srt(Iterable<ClosedCaption> captions) {

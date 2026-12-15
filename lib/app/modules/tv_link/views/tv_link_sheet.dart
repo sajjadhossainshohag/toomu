@@ -203,6 +203,12 @@ class _TvLinkSheetState extends State<TvLinkSheet> {
   List<Widget> _mediaNotes(BuildContext context) {
     final scale = context.scale;
     return [
+      // A video picked later that can't go to the TV (private folder, YouTube without a version for it): the
+      // TV keeps the one before.
+      if (service.error.value != null) ...[
+        SizedBox(height: 12 * scale),
+        _note(context, service.error.value!, icon: Icons.info_outline_rounded, color: Colors.red.shade400),
+      ],
       if (service.note.value != null) ...[
         SizedBox(height: 12 * scale),
         _note(context, 'Your TV may not play this: ${service.note.value}',

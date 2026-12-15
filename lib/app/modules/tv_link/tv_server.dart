@@ -288,7 +288,11 @@ class TvLinkServer {
           _joined(screen!);
           return;
         }
-        _fromScreen(m);
+        try {
+          _fromScreen(m);
+        } catch (e) {
+          debugPrint('[TV] report: $e'); // a page's odd message is no error of the app's
+        }
       },
       onDone: () {
         _sockets.remove(ws);
@@ -339,8 +343,8 @@ class TvLinkServer {
         if (screen == null) {
           screen = _polls[id] = _PollScreen();
           _joined(screen);
-        } else {
-          screen.send(_loadMessage());
+        } else if (_media != null) {
+          screen.send(_loadMessage()); // its first answer got lost: the video again
         }
       } else if (screen != null) {
         _fromScreen(msg);
@@ -380,9 +384,9 @@ class TvLinkServer {
           _fromAt = s.at;
         }
       case 'error':
-        final before = status.value;
+        final before = status.value, msg = m['msg'];
         status.value = (before ?? TvStatus(position: position, at: DateTime.now())).withError(
-          (m['msg'] as String?)?.trim().isNotEmpty == true ? m['msg'] as String : "The TV's browser can't play this video.",
+          msg is String && msg.trim().isNotEmpty ? msg : "The TV's browser can't play this video.",
         );
     }
   }
@@ -529,7 +533,7 @@ class TvStatus {
 
   static TvStatus? fromJson(Map m, [DateTime? at]) {
     final pos = m['pos'];
-    if (pos is! num) return null;
+    if (pos is! num || !pos.isFinite) return null; // JSON's 1e400 is infinity
     final dur = m['dur'], vol = m['vol'];
     return TvStatus(
       position: Duration(milliseconds: pos.toInt()),

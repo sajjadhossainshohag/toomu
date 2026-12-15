@@ -213,7 +213,12 @@ body.nocursor, body.nocursor * { cursor: none; }
     $('msg').style.display = 'block';
     if (button) focus(b);
   }
-  function hideMsg() { $('msg').style.display = 'none'; msgAction = null; }
+  function hideMsg() {
+    $('msg').style.display = 'none';
+    msgAction = null;
+    // The remote's OK goes to the controls again, not to the hidden button.
+    if (focused === $('msgBtn')) focus($('bPlay'));
+  }
   function msgShown() { return $('msg').style.display === 'block'; }
   on($('msgBtn'), 'click', function () { var a = msgAction; hideMsg(); if (a) a(); });
 
@@ -705,7 +710,12 @@ body.nocursor, body.nocursor * { cursor: none; }
   function is(list, k) { for (var i = 0; i < list.length; i++) { if (list[i] === k) return true; } return false; }
 
   function onKey(e) {
+    // A laptop's shortcuts (Ctrl+F find, Ctrl+C copy, Ctrl+plus zoom…) stay the browser's.
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
     var k = e.keyCode || e.which || 0, key = e.key || '';
+    // 85, 89 and 90 are Android's own media key codes, which some TV browsers pass on; on a keyboard they are
+    // the letters U, Y and Z, which do nothing here.
+    if ((k === 85 || k === 89 || k === 90) && key.length === 1) return;
     var handled = true;
     if (msgShown() && $('msgBtn').style.display !== 'none') {
       if (k === 13 || k === 32 || is(PLAY_PAUSE, k) || is(PLAY, k)) { $('msgBtn').click(); e.preventDefault(); }

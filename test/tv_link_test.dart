@@ -7,6 +7,7 @@ import 'package:toomu/app/core/utils/lan_http.dart';
 import 'package:toomu/app/core/utils/subtitles.dart';
 import 'package:toomu/app/data/models/yt_info.dart';
 import 'package:toomu/app/modules/tv_link/tv_formats.dart';
+import 'package:toomu/app/modules/tv_link/tv_page.dart';
 import 'package:toomu/app/modules/tv_link/tv_remote.dart';
 import 'package:toomu/app/modules/tv_link/tv_server.dart';
 
@@ -90,6 +91,22 @@ void main() {
       expect(js, contains('setActionHandler'), reason: "a laptop keyboard's media keys");
     });
 
+    // Checked in a real browser too (Chromium through Playwright): Ctrl+F, Ctrl+C, Ctrl+plus and U, Y, Z went to
+    // the page (fullscreen, subtitles, volume, play/pause) instead of the browser.
+    test("a laptop's Ctrl shortcuts and the letters U, Y and Z aren't taken as the TV remote's keys", () async {
+      final js = TvPage.html('k');
+      final onKey = js.substring(js.indexOf('function onKey(e)'), js.indexOf('var handled = true;'));
+      expect(onKey, contains('if (e.ctrlKey || e.altKey || e.metaKey) return;'));
+      expect(onKey, contains('if ((k === 85 || k === 89 || k === 90) && key.length === 1) return;'));
+    });
+
+    test('after the Play button of a message, OK on the remote works the controls again', () async {
+      // The hidden message button kept the focus: the next OK clicked it and did nothing.
+      final js = TvPage.html('k');
+      final hide = js.substring(js.indexOf('function hideMsg()'), js.indexOf('function msgShown()'));
+      expect(hide, contains("if (focused === \$('msgBtn')) focus(\$('bPlay'));"));
+    });
+
     test("is refused to a web site that points its own name at the phone's address", () async {
       final s = await server();
       final (res, _) = await get(s.port!, '/', host: 'evil.example.com');
@@ -113,6 +130,17 @@ void main() {
       final (whole, all) = await get(s.port!, path);
       expect(whole.statusCode, HttpStatus.ok);
       expect(all, hasLength(1000));
+    });
+
+    test('a range past what a number can hold is refused, not an empty video', () async {
+      final s = await server();
+      s.load(TvMedia.file(movie().path, title: 'Movie'));
+      final (res, _) = await get(s.port!, s.mediaUrlPath!, range: 'bytes=99999999999999999999999-');
+      expect(res.statusCode, HttpStatus.requestedRangeNotSatisfiable);
+      final (tail, bytes) = await get(s.port!, s.mediaUrlPath!, range: 'bytes=10-99999999999999999999999');
+      expect(tail.statusCode, HttpStatus.partialContent);
+      expect(bytes, hasLength(990), reason: 'to the end of the file');
+      expect(LanHttp.parseRange('bytes=-99999999999999999999999', 1000), (0, 999, true));
     });
 
     test('only the video open now is served, under a link nobody can guess', () async {
@@ -264,6 +292,19 @@ void main() {
       expect(s.status.value!.error, contains("can't play"));
     });
 
+    test("a TV's odd report (a position past any number, an error that isn't words) is passed over", () async {
+      final s = await server();
+      s.load(TvMedia.file(movie().path, title: 'Movie'));
+      final tv = await FakeTv.connect(s.port!, key: s.pageToken);
+      await tv.next('load');
+      tv.ws.add('{"t":"status","pos":1e400,"playing":true}'); // JSON's way to say infinity
+      tv.send({'t': 'status', 'pos': 5000, 'dur': 60000, 'playing': true});
+      await until(() => s.status.value?.position == const Duration(seconds: 5));
+      tv.send({'t': 'error', 'code': 4, 'msg': 4});
+      await until(() => s.status.value?.error != null);
+      expect(s.status.value!.error, "The TV's browser can't play this video.");
+    });
+
     test("the first TV starts where the phone's own player is when it connects", () async {
       final s = await server();
       s.load(TvMedia.file(movie().path, title: 'Movie'));
@@ -271,7 +312,8 @@ void main() {
       s.phonePosition = () => phone;
       phone = const Duration(minutes: 12); // the phone played on while the TV's browser opened the page
       final tv = await FakeTv.connect(s.port!, key: s.pageToken);
-      expect((await tv.next('load'))['at'], 720000);
+      // Playing: the position moves on by the millisecond or so between asking the phone and writing the message.
+      expect((await tv.next('load'))['at'], closeTo(720000, 100));
     });
 
     test('a TV joining later starts where the video is now', () async {
@@ -354,6 +396,23 @@ void main() {
       expect([for (final m in next['msgs'] as List) m['t']], ['pause']);
       expect(next['joined'], isTrue);
       expect(s.status.value?.position, const Duration(seconds: 42));
+    });
+
+    test('a TV that says hello again before the phone has sent a video is still answered', () async {
+      // Its first answer got lost on the Wi-Fi: the page asks again with the same hello.
+      final s = await server();
+      final body = {
+        'k': s.pageToken,
+        'id': 'tv1',
+        'msgs': [
+          {'t': 'hello'},
+        ],
+      };
+      expect((await poll(s.port!, body))['status'], HttpStatus.ok);
+      final again = await poll(s.port!, body);
+      expect(again['status'], HttpStatus.ok);
+      expect(again['joined'], isTrue);
+      expect(s.screens.value, 1);
     });
 
     test('a poll without the key is refused', () async {
@@ -443,6 +502,15 @@ void main() {
     expect(LanHttp.interfaceRank('Wi-Fi'), 0);
     expect(LanHttp.interfaceRank('eth0'), 1);
     expect(LanHttp.interfaceRank('rmnet_data0'), 2);
+  });
+
+  test("a PC shows its Ethernet or Wi-Fi address before a virtual machine's (no TV is there)", () {
+    for (final name in ['vEthernet (WSL)', 'vEthernet (Default Switch)', 'VirtualBox Host-Only Network',
+        'VMware Network Adapter VMnet8', 'docker0', 'br-3f2a9c', 'virbr0', 'veth12ab']) {
+      expect(LanHttp.interfaceRank(name), 2, reason: name);
+    }
+    expect(LanHttp.interfaceRank('Ethernet'), 1);
+    expect(LanHttp.interfaceRank('Ethernet 2'), 1);
   });
 }
 

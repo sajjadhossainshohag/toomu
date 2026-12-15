@@ -54,7 +54,20 @@ class TvLinkService extends GetxService {
 
   TvRemote? remote;
   TvLinkServer? _server;
+
+  /// Tests: the server's port (0 = any free one) instead of [TvLinkServer.ports].
+  @visibleForTesting
+  static int? debugPort;
+
+  @visibleForTesting
+  TvLinkServer? get debugServer => _server;
+
+  /// Tests: what pausing the phone's own player does (there is no player in tests).
+  @visibleForTesting
+  Future<void> Function()? pausePhone;
+
   Worker? _videoChanged;
+  Worker? _phonePlaying;
   String? _loadedKey;
   int _starts = 0;
 
@@ -93,14 +106,16 @@ class TvLinkService extends GetxService {
     phase.value = TvLinkPhase.starting;
     final server = TvLinkServer();
     try {
-      await server.start();
+      await server.start(port: debugPort);
     } catch (e) {
       return _fail("Couldn't start TV Link: $e");
     }
     if (run != _starts) return server.stop();
     _server = server;
     port.value = server.port!;
-    addresses.assignAll(await LanHttp.ownAddresses());
+    final own = await LanHttp.ownAddresses();
+    if (run != _starts) return; // stopped meanwhile, the server with it
+    addresses.assignAll(own);
     server.phonePosition = () => _session.hasPlayer ? _session.player.state.position : Duration.zero;
     server.screens.addListener(_screensChanged);
     server.status.addListener(() => tick.value++);
@@ -110,10 +125,19 @@ class TvLinkService extends GetxService {
     } on TvLinkFailure catch (e) {
       if (run == _starts) await _fail(e.message);
       return;
+    } catch (e) {
+      // Anything else (a link that isn't one, a file that can't be read) ends it too, with words for the person,
+      // instead of "Getting ready…" for ever with the server left open.
+      if (run == _starts) await _fail("Couldn't get this video ready for the TV: $e");
+      return;
     }
     if (run != _starts) return;
     phase.value = TvLinkPhase.waiting;
     _videoChanged = everAll([_session.items, _session.index], (_) => unawaited(_reload()));
+    _phonePlaying = ever<bool>(_session.playing, _phonePlayingChanged);
+    // A TV may have opened the page while the video was made ready, and the person may have picked another video.
+    _screensChanged();
+    if (_session.current?.resumeKey != _loadedKey) unawaited(_reload());
     debugPrint('[TV] serving on ${addresses.join(', ')}:${port.value}');
   }
 
@@ -128,14 +152,37 @@ class TvLinkService extends GetxService {
   Future<void> _reload() async {
     final c = _session.current;
     if (!active || phase.value == TvLinkPhase.failed || c == null || c.resumeKey == _loadedKey) return;
+    // The player opens it and plays: the TV plays it, so the phone stays quiet (once; the person may press play).
+    // (Not a private video: that one stays on the phone.)
+    if (phase.value == TvLinkPhase.connected && !_session.private) {
+      _quietPhoneUntil = DateTime.now().add(const Duration(seconds: 20));
+    }
     try {
       await _load(at: Duration.zero);
     } on TvLinkFailure catch (e) {
+      _quietPhoneUntil = null; // the TV keeps the last video; this one plays on the phone
       error.value = e.message;
+    } catch (e) {
+      _quietPhoneUntil = null;
+      debugPrint('[TV] loading ${c.title}: $e');
+      error.value = "Couldn't get this video ready for the TV: $e";
     }
   }
 
+  DateTime? _quietPhoneUntil;
+
+  void _phonePlayingChanged(bool playing) {
+    final until = _quietPhoneUntil;
+    if (!playing || until == null || phase.value != TvLinkPhase.connected) return;
+    _quietPhoneUntil = null;
+    if (DateTime.now().isBefore(until)) _pausePhone();
+  }
+
+  // Each load is numbered: one that took longer than a later one (a YouTube lookup, then a file) is dropped.
+  int _loads = 0;
+
   Future<void> _load({Duration? at}) async {
+    final run = ++_loads;
     final item = _session.current;
     final server = _server;
     if (item == null || server == null) throw const TvLinkFailure('Nothing is playing.');
@@ -167,7 +214,8 @@ class TvLinkService extends GetxService {
       );
       detail.value = null;
     }
-    if (_server != server) return;
+    // Stopped, or another video was picked meanwhile: that one is (or will be) loaded instead.
+    if (_server != server || run != _loads || _session.current?.resumeKey != item.resumeKey) return;
     note.value = media.note;
     error.value = null;
     _loadedKey = item.resumeKey;
@@ -277,13 +325,18 @@ class TvLinkService extends GetxService {
     final n = _server?.screens.value ?? 0;
     if (n > 0 && phase.value == TvLinkPhase.waiting) {
       phase.value = TvLinkPhase.connected;
-      if (_session.hasPlayer && !_phoneWasPaused) {
-        _phoneWasPaused = true;
-        unawaited(_session.player.pause());
-      }
+      if (!_phoneWasPaused) _phoneWasPaused = _pausePhone();
     } else if (n == 0 && phase.value == TvLinkPhase.connected) {
       phase.value = TvLinkPhase.waiting;
     }
+  }
+
+  /// Pauses the phone's own player; false when there is none.
+  bool _pausePhone() {
+    final pause = pausePhone ?? (_session.hasPlayer ? _session.player.pause : null);
+    if (pause == null) return false;
+    unawaited(pause());
+    return true;
   }
 
   /// Ends TV Link. With [resume], the phone carries on where the TV was (when a TV played it).
@@ -307,6 +360,9 @@ class TvLinkService extends GetxService {
     remote = null;
     _videoChanged?.dispose();
     _videoChanged = null;
+    _phonePlaying?.dispose();
+    _phonePlaying = null;
+    _quietPhoneUntil = null;
     _loadedKey = null;
     _phoneWasPaused = false;
     if (phase.value != TvLinkPhase.failed) phase.value = TvLinkPhase.off;

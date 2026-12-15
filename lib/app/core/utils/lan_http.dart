@@ -61,12 +61,14 @@ abstract final class LanHttp {
   static (int, int, bool)? parseRange(String? header, int total) {
     final m = header == null ? null : RegExp(r'^\s*bytes=(\d*)-(\d*)').firstMatch(header);
     if (m == null || (m[1]!.isEmpty && m[2]!.isEmpty)) return (0, total - 1, false);
+    // Digits past what an int holds (anyone on the network can send them) mean "beyond the end".
+    int number(String digits) => int.tryParse(digits) ?? (1 << 62);
     int start, end = total - 1;
     if (m[1]!.isEmpty) {
-      start = max(0, total - int.parse(m[2]!)); // last N bytes
+      start = max(0, total - number(m[2]!)); // last N bytes
     } else {
-      start = int.parse(m[1]!);
-      if (m[2]!.isNotEmpty) end = min(int.parse(m[2]!), total - 1);
+      start = number(m[1]!);
+      if (m[2]!.isNotEmpty) end = min(number(m[2]!), total - 1);
     }
     if (start >= total || start > end) return null;
     return (start, end, true);
@@ -187,10 +189,15 @@ abstract final class LanHttp {
     return [for (final (_, a) in out) a];
   }
 
-  /// Wi-Fi and hotspot first (0), then other networks (1), mobile data and VPNs last (2).
+  /// Wi-Fi and hotspot first (0), then other networks (1), mobile data, VPNs and a PC's virtual machine and
+  /// container networks (WSL, Hyper-V, VirtualBox, VMware, Docker: private addresses no TV can reach) last (2).
   @visibleForTesting
   static int interfaceRank(String name) {
     final n = name.toLowerCase();
+    if (n.startsWith('vethernet') || n.contains('virtualbox') || n.contains('vmware') || n.startsWith('vmnet') ||
+        n.startsWith('docker') || n.startsWith('br-') || n.startsWith('virbr') || n.startsWith('veth')) {
+      return 2;
+    }
     if (n.startsWith('wlan') || n.startsWith('swlan') || n.startsWith('ap') || n.startsWith('wi-fi') || n.startsWith('wifi')) {
       return 0;
     }
