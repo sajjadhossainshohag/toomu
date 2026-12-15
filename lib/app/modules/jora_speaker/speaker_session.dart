@@ -53,7 +53,9 @@ bool _same(PlayState? a, PlayState? b) =>
 /// catches up with tiny speed changes ([SpeakerSync]); it jumps only when far off.
 class SpeakerFollower {
   SpeakerFollower(this.player, {required this.hostNow, Future<void>? clockReady}) : _clockReady = clockReady {
-    _tick = Timer.periodic(checkEvery, (_) => unawaited(_check()));
+    _tick = Timer.periodic(checkEvery, (_) {
+      if (!_busy && !_disposed) _checking = _check();
+    });
   }
 
   /// How often a phone measures how far off it is.
@@ -94,6 +96,10 @@ class SpeakerFollower {
   LatencyLearner? _learning;
   Completer<void>? _wake;
 
+  /// The step and the measurement under way (each calls the player): leaving waits for them before stopping it.
+  Future<void>? _stepping, _checking;
+  Future<void>? _disposing;
+
   /// This phone's own fine-tuning (ms): it plays that much later than the room (earlier when negative), for a
   /// phone whose speaker is slower or quicker than its player knows.
   int get delay => _delay;
@@ -114,7 +120,9 @@ class SpeakerFollower {
     _kick();
   }
 
-  Future<void> setChannel(SpeakerChannel channel) => player.setChannel(channel);
+  Future<void> setChannel(SpeakerChannel channel) async {
+    if (!_disposed) await player.setChannel(channel);
+  }
 
   void _wakeUp() {
     final w = _wake;
@@ -127,7 +135,7 @@ class SpeakerFollower {
       _again = true;
       return;
     }
-    unawaited(_run());
+    _stepping = _run();
   }
 
   Future<void> _run() async {
@@ -327,10 +335,18 @@ class SpeakerFollower {
     }
   }
 
-  Future<void> dispose() async {
+  /// Leaves the player stopped, once what this follower was doing with it is done: a stop racing a read of the
+  /// song's place or a seek made mpv abort. Only the first call stops it.
+  Future<void> dispose() => _disposing ??= _dispose();
+
+  Future<void> _dispose() async {
     _disposed = true;
     _tick.cancel();
     _wakeUp();
+    for (final busy in [_stepping, _checking]) {
+      // Each returns soon once disposed; bounded anyway (the clock wait at a join can take 3 s).
+      await busy?.timeout(const Duration(seconds: 2), onTimeout: () {}).catchError((Object _) {});
+    }
     await player.stop();
   }
 }

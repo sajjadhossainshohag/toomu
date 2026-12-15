@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 
@@ -61,11 +62,23 @@ abstract class AppServices {
     });
   }
 
+  static Future<StorageService> _openDownloads(StorageService storage) => openDownloads(storage);
+
   /// The downloads list's own box: read (and its JSON decoded) only once the first frame is up.
-  static Future<StorageService> _openDownloads(StorageService storage) async {
-    await GetStorage.init(StorageService.downloadsBox);
-    return Get.put(
-      storage.split(GetStorage(StorageService.downloadsBox), AppConstants.kDownloadTasks),
+  /// [box] stands in for the real box in tests.
+  @visibleForTesting
+  static Future<StorageService> openDownloads(StorageService storage, {Future<GetStorage> Function()? box}) async {
+    final GetStorage target;
+    if (box != null) {
+      target = await box();
+    } else {
+      await GetStorage.init(StorageService.downloadsBox);
+      target = GetStorage(StorageService.downloadsBox);
+    }
+    // <StorageService> spelled out: inside an async function the return's context (FutureOr<StorageService>)
+    // would otherwise be inferred as the type, and StorageService.downloads would never find it.
+    return Get.put<StorageService>(
+      storage.split(target, AppConstants.kDownloadTasks),
       tag: StorageService.downloadsBox,
       permanent: true,
     );
