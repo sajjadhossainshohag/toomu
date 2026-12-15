@@ -243,7 +243,13 @@ class _WatchDetailsState extends State<WatchDetails> {
             }),
             if (c.related.isNotEmpty) ...<Widget>[
               const SectionTitle('Up next'),
-              for (final r in c.related) VideoRow(video: r, onTap: () => yt.watchInPlace(r, from: v)),
+              for (final r in c.related)
+                VideoRow(
+                  video: r,
+                  onTap: () => yt.watchInPlace(r, from: v),
+                  onPressStart: () => yt.prefetch(r),
+                  onPressCancel: () => yt.cancelPrefetch(r),
+                ),
             ],
           ],
         );

@@ -1044,7 +1044,11 @@ class YoutubeController extends GetxController {
     );
   }
 
-  void prefetch(Video video) => _yt.fastLinks(video.id.value, duration: video.duration).ignore();
+  /// A finger on [video]'s card (or the next short coming up): its fast lookup starts before the tap.
+  void prefetch(Video video) => _yt.prefetch(video.id.value, duration: video.duration);
+
+  /// The press on [video]'s card became a scroll.
+  void cancelPrefetch(Video video) => _yt.cancelPrefetch(video.id.value);
 
   Future<void> watchFromCard(Video video) =>
       _watch(video.id.value, video.title, duration: video.duration, beforeOpen: () => _rememberWatched(video));

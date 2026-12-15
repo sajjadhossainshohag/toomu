@@ -5,20 +5,25 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../../../../core/theme/color_constants.dart';
 import '../../../../core/theme/design_metrics.dart';
 import '../../../../core/utils/formatters.dart';
+import '../../../../widgets/press_start.dart';
 import '../../../../widgets/track_artwork.dart';
 
 /// A video as a row: thumbnail on the left, title and channel on the right (Up next, a channel's videos).
 class VideoRow extends StatelessWidget {
-  const VideoRow({required this.video, required this.onTap, super.key});
+  const VideoRow({required this.video, required this.onTap, this.onPressStart, this.onPressCancel, super.key});
 
   final Video video;
   final VoidCallback onTap;
+
+  /// A finger rests on the row (likely a tap): start looking the video up. [onPressCancel]: it scrolled instead.
+  final VoidCallback? onPressStart;
+  final VoidCallback? onPressCancel;
 
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
     final Color ink = ColorConstants.textOn(context.isDark);
-    return InkWell(
+    final row = InkWell(
       onTap: onTap,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: 16 * scale, vertical: 6 * scale),
@@ -85,6 +90,6 @@ class VideoRow extends StatelessWidget {
         ),
       ),
     );
+    return onPressStart == null ? row : PressStart(onStart: onPressStart!, onCancel: onPressCancel, child: row);
   }
 }
-

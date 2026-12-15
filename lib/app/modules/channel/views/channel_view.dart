@@ -186,7 +186,12 @@ class ChannelView extends GetView<ChannelController> {
                       itemCount: controller.videos.length,
                       itemBuilder: (_, i) {
                         final v = controller.videos[i];
-                        return VideoRow(video: v, onTap: () => yt.watchFromCard(v));
+                        return VideoRow(
+                          video: v,
+                          onTap: () => yt.watchFromCard(v),
+                          onPressStart: () => yt.prefetch(v),
+                          onPressCancel: () => yt.cancelPrefetch(v),
+                        );
                       },
                     ),
                   ),

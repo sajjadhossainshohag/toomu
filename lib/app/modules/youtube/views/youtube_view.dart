@@ -181,6 +181,7 @@ class _HomeFeed extends GetView<YoutubeController> {
                         onTap: () => controller.watchFromCard(video),
                         onMore: () => controller.showVideoMenu(video),
                         onPressStart: () => controller.prefetch(video),
+                    onPressCancel: () => controller.cancelPrefetch(video),
                       );
                     },
                   ),
@@ -285,6 +286,7 @@ class _SearchResults extends GetView<YoutubeController> {
                     onTap: () => controller.watchFromCard(video),
                     onMore: () => controller.showVideoMenu(video),
                     onPressStart: () => controller.prefetch(video),
+                    onPressCancel: () => controller.cancelPrefetch(video),
                   );
                 },
               ),

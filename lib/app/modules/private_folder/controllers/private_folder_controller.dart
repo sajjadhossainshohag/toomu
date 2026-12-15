@@ -290,6 +290,7 @@ class PrivateFolderController extends GetxController with WidgetsBindingObserver
       DownloadKind.file => 'Files',
     };
     try {
+      await DownloadService.to.ready;
       final path = await _vault.moveOut(f, '${DownloadService.to.downloadRoot}/$sub');
       await MediaScannerService.to.scan(path);
       reload();
