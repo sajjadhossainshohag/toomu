@@ -48,7 +48,7 @@ dependencies:
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
   screen_brightness: ^2.1.11
-  volume_controller: ^3.5.0
+  volume_controller: ^3.7.1
   iconsax_flutter: ^1.0.1
   xml: ^6.6.1
   just_audio_media_kit: ^2.1.0
@@ -69,7 +69,7 @@ dev_dependencies:
   path_provider_platform_interface: ^2.1.3
   plugin_platform_interface: ^2.1.8
   # Whether the screen is kept on, in tests (wakelock_plus comes with media_kit_video).
-  wakelock_plus: ^1.7.0
+  wakelock_plus: ^1.8.2
   wakelock_plus_platform_interface: ^1.6.0
   flutter_inappwebview_windows: 0.6.0 # registers the real Windows WebView in tests
 
@@ -80,6 +80,9 @@ dependency_overrides:
   # 3.1.0 + search/about parsers casting text runs to Map before its Map extension (see third_party/youtube_explode_dart).
   youtube_explode_dart:
     path: third_party/youtube_explode_dart
+  # 1.1.3 (the latest, 2024) + its build.gradle on proguard-android-optimize.txt, which AGP 9 requires (see third_party/flutter_inappwebview_android).
+  flutter_inappwebview_android:
+    path: third_party/flutter_inappwebview_android
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

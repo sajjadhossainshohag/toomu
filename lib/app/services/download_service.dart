@@ -747,11 +747,12 @@ class DownloadService extends GetxService {
 
   bool get hasActiveDownloads => _running.isNotEmpty;
 
-  /// Completes once no download run is left (each one fully wound down).
+  /// Completes once no download run is left (each one fully wound down) and no removal is under way (a
+  /// Cancel goes on deleting files, saving the list and starting the next download after its run ended).
   @visibleForTesting
   Future<void> whenIdle() async {
-    while (_runEnded.isNotEmpty) {
-      await Future.wait([for (final c in _runEnded.values.toList()) c.future]);
+    while (_runEnded.isNotEmpty || _removals.isNotEmpty) {
+      await Future.wait([for (final c in _runEnded.values.toList()) c.future, ..._removals]);
     }
   }
 
@@ -795,6 +796,20 @@ class DownloadService extends GetxService {
       removeMany([task], deleteFiles: deleteFile);
 
   Future<int> removeMany(
+    Iterable<DownloadTask> list, {
+    required bool deleteFiles,
+  }) {
+    final removal = _removeMany(list, deleteFiles: deleteFiles);
+    final settled = removal.then<void>((_) {}, onError: (Object _) {});
+    _removals.add(settled);
+    settled.whenComplete(() => _removals.remove(settled));
+    return removal;
+  }
+
+  /// Removals still under way, for [whenIdle].
+  final _removals = <Future<void>>{};
+
+  Future<int> _removeMany(
     Iterable<DownloadTask> list, {
     required bool deleteFiles,
   }) async {

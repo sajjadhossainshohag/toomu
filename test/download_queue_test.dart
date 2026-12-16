@@ -322,5 +322,17 @@ void main() {
       await tapAction('pauseAll');
       await DownloadHarness.status(a, DownloadStatus.paused);
     });
+
+    test('a Cancel still deleting its files counts as work under way, so none of it runs after the services are gone', () async {
+      final b = await slow(name: 'b.mp4');
+      await someBytes(b);
+      await tapAction('cancel:${b.id}');
+      // What the harness waits for before resetting the services: the rest of the Cancel (deleting the
+      // partial file, saving the list, starting the next download) must be done by then.
+      await s().whenIdle();
+      expect(s().tasks, isNot(contains(b)));
+      expect(File(b.partPath).existsSync(), isFalse);
+      expect(Directory('${b.partPath}.chunks').existsSync(), isFalse);
+    });
   });
 }

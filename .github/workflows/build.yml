@@ -95,6 +95,8 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Android NDK (retries a broken download, see the script)
+        run: tool/install_ndk.sh
       - name: Android unit tests
         run: |
           flutter build apk --config-only
@@ -159,6 +161,9 @@ jobs:
           fi
 
       - run: flutter pub get
+
+      - name: Android NDK (retries a broken download, see the script)
+        run: tool/install_ndk.sh
 
       - name: Build APKs (trimmed, obfuscated; see tool/build_release.sh)
         env:
