@@ -415,13 +415,12 @@ class TvMedia {
     Uri this.upstream, {
     required this.title,
     this.headers = const {},
-    String extension = 'mp4',
+    this._extension = 'mp4',
     this.subtitles = const [],
     this.chapters = const [],
     this.note,
     this.duration,
-  })  : file = null,
-        _extension = extension;
+  }) : file = null;
 
   final String title;
   final String? file;

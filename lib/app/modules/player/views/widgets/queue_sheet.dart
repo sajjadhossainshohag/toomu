@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -32,7 +33,7 @@ class QueueSheet extends StatelessWidget {
             shrinkWrap: true,
             buildDefaultDragHandles: false,
             itemCount: audio.queue.length,
-            onReorder: (from, to) => audio.move(from, to > from ? to - 1 : to),
+            onReorderItem: audio.move, // `to` is already the index after removing `from`
             itemBuilder: (_, i) {
               final t = audio.queue[i];
               final current = i == playing;

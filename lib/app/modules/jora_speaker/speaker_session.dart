@@ -52,7 +52,7 @@ bool _same(PlayState? a, PlayState? b) =>
 /// and starts on the dot, then measures how far its sound is from the timeline a few times a second and
 /// catches up with tiny speed changes ([SpeakerSync]); it jumps only when far off.
 class SpeakerFollower {
-  SpeakerFollower(this.player, {required this.hostNow, Future<void>? clockReady}) : _clockReady = clockReady {
+  SpeakerFollower(this.player, {required this.hostNow, this._clockReady}) {
     _tick = Timer.periodic(checkEvery, (_) {
       if (!_busy && !_disposed) _checking = _check();
     });

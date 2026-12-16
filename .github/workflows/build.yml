@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: '3.41.1'
+  FLUTTER_VERSION: '3.50.3'
 
 jobs:
   # Checks run as parallel jobs: analyze, the Dart tests (split in shards)

@@ -371,7 +371,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     }
 
     /**
-     * Flutter (3.41) after a turn: a frame still drawn at the old size reports that size (FlutterView's
+     * Flutter (3.41, still so in 3.50) after a turn: a frame still drawn at the old size reports that size (FlutterView's
      * FlutterUiResizeListener.resizeEngineView), which pins the surface's layout params to it and makes
      * FlutterView skip sending the next real size to Dart ("Resize was in response to the engine resizing the
      * view"). So the surface is set back to fill the view and the size is sent again (insets applied =
@@ -750,9 +750,10 @@ class MainActivity : AudioServiceFragmentActivity() {
                     applyDisplayRate()
                     result.success(mapOf("line" to displayLine, "hz" to currentDisplay()?.refreshRate?.toDouble()))
                 }
-                // Closes what only Java's garbage collector closes: Flutter 3.41's video texture leaves each frame's
-                // SyncFence (a sync_file descriptor) to it (flutter/flutter#188161), and a movie otherwise runs the
-                // app out of files ("status=-24"). Called by the video session when the count climbs.
+                // Closes what only Java's garbage collector closes: Flutter 3.41's video texture left each frame's
+                // SyncFence (a sync_file descriptor) to it (flutter/flutter#188161, fixed in Flutter 3.44.7), and a
+                // movie then ran the app out of files ("status=-24"). Called by the video session when the count
+                // climbs; kept as a safety net.
                 "collectGarbage" -> {
                     io.execute {
                         runCatching {

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -38,4 +39,40 @@ void main() {
     await tester.pump();
     expect(markAt(), closeTo(tester.getCenter(find.text('Song 1')).dy, 24));
   });
+
+  testWidgets('dragging a song one row down puts it right after the next one', (tester) async {
+    late _MovesAudio audio;
+    await tester.runAsync(() async {
+      Get.put(StorageService(await tempBox('queue_main2', dir)));
+      Get.put(StorageService(await tempBox('queue_queue2', dir)), tag: StorageService.queueBox);
+      audio = Get.put<AudioPlayerService>(_MovesAudio()) as _MovesAudio;
+    });
+    addTearDown(Get.reset);
+    audio.queue.assignAll([
+      for (var i = 0; i < 3; i++) Track(id: 'local:$i', title: 'Song $i', uri: 'file:///m/$i.mp3'),
+    ]);
+    audio.currentIndex.value = 2;
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: Align(alignment: Alignment.bottomCenter, child: QueueSheet()))),
+    );
+    final rowHeight = tester.getCenter(find.text('Song 1')).dy - tester.getCenter(find.text('Song 0')).dy;
+    final drag = await tester.startGesture(tester.getCenter(find.byIcon(Icons.drag_handle_rounded).first));
+    await tester.pump();
+    for (var i = 0; i < 6; i++) {
+      await drag.moveBy(Offset(0, rowHeight * 0.2));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await drag.up();
+    await tester.pumpAndSettle();
+
+    expect(audio.moves, [(0, 1)]); // Song 1, Song 0, Song 2
+  });
+}
+
+/// Records the moves the sheet asks for (the test's player has no songs to move).
+class _MovesAudio extends AudioPlayerService {
+  final moves = <(int, int)>[];
+
+  @override
+  Future<void> move(int from, int to) async => moves.add((from, to));
 }

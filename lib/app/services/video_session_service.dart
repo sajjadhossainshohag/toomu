@@ -512,8 +512,9 @@ class VideoSessionService extends GetxService {
   static const _mediaKitVideo = MethodChannel('com.alexmercerind/media_kit_video');
 
   /// Once a minute while a video plays (Android): counts the app's open files and steps in before the app runs
-  /// out of them. Flutter 3.41's video texture leaves one file (the frame's sync fence) open per video frame
-  /// until Java's garbage collector runs (flutter/flutter#188161), and a HONOR phone on Android 17 was aborted
+  /// out of them. Flutter 3.41's video texture left one file (the frame's sync fence) open per video frame
+  /// until Java's garbage collector ran (flutter/flutter#188161, fixed in Flutter 3.44.7; kept as a safety
+  /// net), and a HONOR phone on Android 17 was aborted
   /// ~22 minutes into every movie ("acquireNextBufferLocked failed to apply transaction. status=-24", too many
   /// open files). A collection closes those fences; if the count still climbs, the picture gets a new surface.
   Future<void> checkOpenFiles() async {

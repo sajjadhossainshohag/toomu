@@ -16,9 +16,9 @@ class MediaFormat {
     required this.selector,
     this.height = 0,
     this.convert,
-    String? name,
+    this._name,
     this.mayNotPlay = false,
-  }) : _name = name;
+  });
 
   final DownloadKind kind;
 

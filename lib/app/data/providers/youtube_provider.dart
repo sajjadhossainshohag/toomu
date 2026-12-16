@@ -295,7 +295,9 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     );
     page.then(
       (_) {},
-      onError: (Object _) => _nextPages.remove(videoId),
+      onError: (Object _) {
+        _nextPages.remove(videoId);
+      },
     ); // a failure is retried next time
     return page;
   }
@@ -359,7 +361,9 @@ class YoutubeProvider implements WatchSource, ChannelSource {
         .then((m) => Subtitles.forWatching(m.tracks, langs));
     _captionLists[videoId] = (at: DateTime.now(), tracks: tracks);
     // A failed list isn't kept: the next ask tries again (whoever asked sees the error).
-    tracks.then((_) {}, onError: (Object _) => _captionLists.remove(videoId));
+    tracks.then((_) {}, onError: (Object _) {
+      _captionLists.remove(videoId);
+    });
     return tracks;
   }
 

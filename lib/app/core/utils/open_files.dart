@@ -5,10 +5,11 @@ import 'package:flutter/foundation.dart';
 
 /// The app's open files (Linux/Android `/proc/self/fd`), counted and grouped by kind.
 ///
-/// Why: Flutter 3.41's video texture (`ImageReaderSurfaceProducer.waitOnFence`, Android 13+) asks every video
-/// frame's `Image` for its `SyncFence` and never closes it (flutter/flutter#188161, fixed in Flutter 3.44.7):
-/// each frame leaves one `anon_inode:sync_file` open until Java's garbage collector happens to run, which in a
-/// Flutter app playing a movie can be never. At 24 frames a second a phone with 32768 files allowed ran out after
+/// Why: Flutter 3.41's video texture (`ImageReaderSurfaceProducer.waitOnFence`, Android 13+) asked every video
+/// frame's `Image` for its `SyncFence` and never closed it (flutter/flutter#188161, fixed in Flutter 3.44.7; the
+/// app now builds with a fixed Flutter and keeps this count as a safety net): each frame left one
+/// `anon_inode:sync_file` open until Java's garbage collector happened to run, which in a Flutter app playing a
+/// movie can be never. At 24 frames a second a phone with 32768 files allowed ran out after
 /// ~22 minutes and Android aborted the app ("acquireNextBufferLocked failed to apply transaction. status=-24").
 class FdCensus {
   const FdCensus({required this.open, required this.kinds, this.limit});

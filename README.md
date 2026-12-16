@@ -67,7 +67,7 @@ Toomu isn't on the Play Store (Google doesn't allow apps that download from YouT
 
 ## Build from source
 
-Toomu is a [Flutter](https://flutter.dev) app (Flutter 3.41). Downloads use [yt-dlp](https://github.com/yt-dlp/yt-dlp) with FFmpeg.
+Toomu is a [Flutter](https://flutter.dev) app (Flutter 3.50). Downloads use [yt-dlp](https://github.com/yt-dlp/yt-dlp) with FFmpeg.
 
 ```bash
 flutter pub get

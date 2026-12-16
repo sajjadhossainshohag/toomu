@@ -8,7 +8,7 @@ import 'package:flutter/widgets.dart';
 /// Frame times while the app is shown, summed up for the diagnostics log: how many frames missed the screen's
 /// refresh (built or drawn in more than one refresh: 8.3 ms at 120 Hz, 16.7 ms at 60 Hz) and the worst ones.
 class FrameStats {
-  FrameStats({double hz = 60}) : _hz = hz;
+  FrameStats({this._hz = 60});
 
   double _hz;
   int frames = 0;

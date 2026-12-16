@@ -137,7 +137,7 @@ class DownloadService extends GetxService {
   static const _notify = MethodChannel('toomu/download_notify');
   Timer? _notifyTimer;
 
-  DownloadService({Future<StorageService> Function()? openStore}) : _openStore = openStore;
+  DownloadService({this._openStore});
 
   /// Opens the downloads box (its file is read and decoded here) after the first frame; null: it is open already.
   final Future<StorageService> Function()? _openStore;
