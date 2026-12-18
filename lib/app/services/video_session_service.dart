@@ -10,7 +10,9 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/utils/youtube_loudness.dart';
+import '../core/utils/battery_drain.dart';
 import '../core/utils/device_profile.dart';
+import '../core/utils/frame_stats.dart';
 import '../core/utils/host_os.dart';
 import '../core/utils/open_files.dart';
 import '../core/utils/subtitles.dart';
@@ -180,6 +182,8 @@ class VideoSessionService extends GetxService {
     _configure(_player!);
     // Android: the open-file count once a minute while a video plays (see [checkOpenFiles]).
     if (Platform.isAndroid) _filesTimer ??= Timer.periodic(const Duration(minutes: 1), (_) => checkOpenFiles());
+    // Android: the battery every 30 s while a video plays, for the health line's drain.
+    if (Platform.isAndroid) _batteryTimer ??= Timer.periodic(const Duration(seconds: 30), (_) => sampleBattery());
     _subs.addAll([
       player.stream.log.listen((l) => mpvLog('[mpv] ${l.level} ${l.prefix}: ${l.text.trim()}')),
       player.stream.playing.listen((v) {
@@ -499,13 +503,29 @@ class VideoSessionService extends GetxService {
         memoryMb: ProcessInfo.currentRss >> 20,
         heat: await DiagnosticsService.heatNow(),
         files: Platform.isAndroid ? (await OpenFiles.count())?.line : null,
+        battery: Platform.isAndroid ? _battery.line() : null,
+        frames: FrameStatsLog.video.line(),
       ));
+      _battery.reset();
+      FrameStatsLog.video.reset(hz: FrameStatsLog.hz);
     } catch (e) {
       debugPrint('[Video] health unknown: $e');
     }
   }
 
   Timer? _filesTimer;
+  Timer? _batteryTimer;
+  final _battery = BatteryDrain();
+
+  /// One battery reading while a video plays (Android), for the next health line's drain.
+  Future<void> sampleBattery() async {
+    if (!_active || !playing.value) return;
+    try {
+      final m = await _diagnostics.invokeMapMethod<Object?, Object?>('battery');
+      _battery.add(BatterySample.fromMap(m, DateTime.now()));
+    } catch (_) {}
+  }
+
   final _filesGuard = OpenFilesGuard();
   int _collects = 0;
   static const _diagnostics = MethodChannel('toomu/diagnostics');
@@ -568,10 +588,13 @@ class VideoSessionService extends GetxService {
     required int memoryMb,
     required String heat,
     String? files,
+    String? battery,
+    String? frames,
   }) {
     final decoder = hwdec.isEmpty || hwdec == 'no' ? 'software decoding (CPU)' : 'hardware decoding ($hwdec)';
     return '[Video] after $after: $decoder; frames dropped $dropped (late to the screen), '
-        '$decoderDropped (decoder too slow); app memory $memoryMb MB; phone $heat${files == null ? '' : '; $files'}';
+        '$decoderDropped (decoder too slow); app memory $memoryMb MB; phone $heat${files == null ? '' : '; $files'}'
+        '${battery == null ? '' : '; $battery'}${frames == null ? '' : '; $frames'}';
   }
 
   /// Opens [item] in the player (at [start] if given): a file, or a stream
@@ -593,6 +616,8 @@ class VideoSessionService extends GetxService {
     }
     final mpv = p.platform;
     _filesGuard.reset();
+    _battery.reset();
+    FrameStatsLog.video.reset(hz: FrameStatsLog.hz);
     _collects = 0;
     _badTimestamps = 0;
     _softwareNow = false;

@@ -32,6 +32,10 @@ void main() {
         'libstagefright.so android::MediaCodec::handleDequeueOutputBuffer(android::sp<android::AReplyToken> const&, bool)+528',
   };
 
+  final abortWhilePlayingEarly = [
+    {'time': 1000, 'reason': 2, 'status': 6, 'description': null, 'importance': 100, 'rssKb': 0, 'pid': 9},
+  ];
+
   const android16 = 'HONOR/ELI-AN00/HNELI:16/HONORELI-AN00/9.0.0.112:user/release-keys';
   const android17 = 'HONOR/ELI-AN00/HNELI:17/HONORELI-AN00/10.0.0.103:user/release-keys';
 
@@ -76,7 +80,7 @@ void main() {
 
   test('a system update brings hardware decoding back by itself (it may have fixed the decoder)', () async {
     await start([honorCrash]);
-    Get.delete<SettingsService>();
+    Get.delete<SettingsService>(force: true);
     DeviceProfile.debugSystemBuild = android17;
     final settings = Get.put(SettingsService().init());
     expect(settings.hardwareDecoding, isTrue);
@@ -85,6 +89,38 @@ void main() {
   test('a phone turned to software decoding by the earlier switch keeps it until its next system update', () async {
     final settings = await start(const [], build: android17, saved: {'video_hardware_decoding': false});
     expect(settings.hardwareDecoding, isFalse);
+  });
+
+  test('a phone moved to software decoding by the old open-files leak gets hardware decoding back once', () async {
+    // Switched before the open-files fix: only the build was stored, no reason.
+    final settings = await start(const [], build: android17, saved: {'video_decoder_crashed_on': android17});
+    expect(settings.hardwareDecoding, isTrue);
+    expect(settings.hardwareTriedAgain, isTrue);
+    Get.delete<SettingsService>(force: true);
+    final again = Get.put(SettingsService().init());
+    expect(again.hardwareDecoding, isTrue);
+    expect(again.hardwareTriedAgain, isFalse, reason: 'tried once');
+  });
+
+  test('a decoder crash after hardware decoding was given back switches that build for good', () async {
+    final settings = await start([honorCrash], build: android17, saved: {'video_decoder_crashed_on': android17});
+    expect(settings.hardwareTriedAgain, isTrue);
+    expect(settings.hardwareDecoding, isFalse);
+    expect(settings.decoderSwitch?['reason'], 'decoder crash');
+    expect(settings.decoderSwitch?['details'], contains('MediaCodec'));
+    Get.delete<SettingsService>(force: true);
+    final again = Get.put(SettingsService().init());
+    expect(again.hardwareDecoding, isFalse);
+    expect(again.hardwareTriedAgain, isFalse);
+  });
+
+  test('a switch to software decoding made since the open-files fix is not undone on the next start', () async {
+    await start(abortWhilePlayingEarly, build: android17, logs: {DiagnosticsService.hardwareVideoKey: 0});
+    final settings = SettingsService.to;
+    expect(settings.hardwareDecoding, isFalse);
+    expect(settings.decoderSwitch?['reason'], 'crash while hardware video played');
+    Get.delete<SettingsService>(force: true);
+    expect(Get.put(SettingsService().init()).hardwareDecoding, isFalse);
   });
 
   test('other crashes leave hardware decoding on', () async {

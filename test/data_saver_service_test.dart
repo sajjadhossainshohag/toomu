@@ -154,7 +154,7 @@ void main() {
 
   test('AV1 is never picked after the phone\'s decoder crashed (software decoding on this build)', () async {
     await start(mode: 'always');
-    SettingsService.to.noteDecoderCrash();
+    SettingsService.to.noteDecoderCrash(reason: 'decoder crash');
     SettingsService.to.setDataSaverMode(DataSaverMode.off);
     SettingsService.to.setDataSaverMode(DataSaverMode.always);
     expect(YoutubeStream.saverCodecs, isNot(contains(VideoCodec.av1)));

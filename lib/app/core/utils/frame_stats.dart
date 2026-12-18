@@ -51,6 +51,52 @@ class FrameStats {
   static String span(Duration d) => d >= const Duration(minutes: 1) ? '${d.inMinutes} min' : '${d.inSeconds} s';
 }
 
+/// Flutter's frames while a video plays, for its health line: how many a second were drawn, their average
+/// raster time, and the screen rates seen meanwhile (a 120 Hz screen redrawing 120 times a second for a 24 fps
+/// movie costs battery that YouTube's own player doesn't spend).
+class FrameWindow {
+  FrameWindow({DateTime Function()? clock}) : _clock = clock ?? DateTime.now {
+    _since = _clock();
+  }
+
+  final DateTime Function() _clock;
+  late DateTime _since;
+  int frames = 0;
+  Duration _raster = Duration.zero;
+  final _rates = <int>{};
+
+  void add(Duration raster) {
+    frames++;
+    _raster += raster;
+  }
+
+  /// The screen's rate now (also when it changes mid-interval).
+  void noteRate(double hz) {
+    if (hz.isFinite && hz >= 20) _rates.add(hz.round());
+  }
+
+  /// "screen 120 Hz, 61 frames/s drawn, raster 2.4 ms avg" ("screen 60–120 Hz" when it changed; "0 frames/s"
+  /// while the app was hidden, as in background play), or null for an interval under a second.
+  String? line() {
+    final secs = _clock().difference(_since).inMilliseconds / 1000;
+    if (secs < 1) return null;
+    final rates = _rates.toList()..sort();
+    final screen = rates.isEmpty ? '' : 'screen ${rates.first}${rates.length > 1 ? '–${rates.last}' : ''} Hz, ';
+    final perSec = frames / secs;
+    final raster = frames == 0 ? '' : ', raster ${(_raster.inMicroseconds / frames / 1000).toStringAsFixed(1)} ms avg';
+    return '$screen${perSec.toStringAsFixed(perSec < 10 ? 1 : 0)} frames/s drawn$raster';
+  }
+
+  /// Starts a new interval at the rate the screen has now.
+  void reset({double? hz}) {
+    _since = _clock();
+    frames = 0;
+    _raster = Duration.zero;
+    _rates.clear();
+    if (hz != null) noteRate(hz);
+  }
+}
+
 /// Writes [FrameStats] to the diagnostics log every [every] while the app is shown, and when it is hidden
 /// (a short visit under [minShown] is added to the next line instead). Started once by DiagnosticsService;
 /// the engine hands over frame times in batches (about once a second), so it costs a few additions per frame.
@@ -84,12 +130,22 @@ class FrameStatsLog with WidgetsBindingObserver {
   /// so the frames from then on are judged by the new refresh, not the one read when the window began.
   @visibleForTesting
   static Future<void> onPlatformCall(FrameStats stats, MethodCall call) async {
-    if (call.method == 'displayRate') stats.hz = (call.arguments as num?)?.toDouble() ?? 60;
+    if (call.method == 'displayRate') {
+      stats.hz = (call.arguments as num?)?.toDouble() ?? 60;
+      video.noteRate(stats.hz);
+    }
   }
+
+  /// The frames since the playing video's last health line (VideoSessionService resets it).
+  static final video = FrameWindow();
+
+  /// The screen's rate as last read (60 when unknown or not started).
+  static double get hz => _running?.stats.hz ?? 60;
 
   void _onTimings(List<FrameTiming> timings) {
     for (final t in timings) {
       stats.add(t.buildDuration, t.rasterDuration);
+      video.add(t.rasterDuration);
     }
   }
 
@@ -113,6 +169,7 @@ class FrameStatsLog with WidgetsBindingObserver {
       } catch (_) {}
     }
     stats.hz = hz ?? 60;
+    video.noteRate(stats.hz);
   }
 
   @override

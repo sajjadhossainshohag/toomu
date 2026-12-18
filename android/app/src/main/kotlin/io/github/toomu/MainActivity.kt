@@ -763,6 +763,22 @@ class MainActivity : AudioServiceFragmentActivity() {
                         main.post { result.success(null) }
                     }
                 }
+                // The battery right now, for the video health line's drain: CURRENT_NOW as the phone reports it
+                // (µA on most, mA on some, either sign; Long.MIN_VALUE / 0 when unsupported), CHARGE_COUNTER in µAh,
+                // the level in %, and whether it is plugged in (then the drain means nothing).
+                "battery" -> {
+                    val bm = getSystemService(BATTERY_SERVICE) as android.os.BatteryManager
+                    val sticky = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                    val plugged = sticky?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+                    result.success(
+                        mapOf(
+                            "currentNow" to bm.getLongProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW),
+                            "chargeCounter" to bm.getLongProperty(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER),
+                            "level" to bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                            "plugged" to plugged,
+                        ),
+                    )
+                }
                 "thermal" -> {
                     val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
                     result.success(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) pm.currentThermalStatus else -1)

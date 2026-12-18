@@ -31,9 +31,46 @@ class SettingsService extends GetxService {
   /// on this system version; then the CPU, as MX Player's SW decoder, until a system update (which may fix it).
   bool get hardwareDecoding => _decoderCrashedOn != DeviceProfile.systemBuild;
 
-  void noteDecoderCrash() {
+  /// Written with each switch to software decoding since the open-files fix (Flutter 3.44.7; the app is on
+  /// 3.50): a switch stored without it came before, when Flutter's video texture leaked one file per frame and
+  /// the app's exits that ended in the decoder (or with no tombstone) may well have been that leak.
+  static const decoderSwitchSchema = 2;
+
+  /// Set by [init] when it gave hardware decoding back (once per phone) after such an older switch.
+  bool hardwareTriedAgain = false;
+
+  /// Why this system build decodes on the CPU: {build, reason, details, schema, at}; null when none was written.
+  Map<String, Object?>? get decoderSwitch => _storage.read<Map>(AppConstants.kDecoderSwitch)?.cast<String, Object?>();
+
+  /// Videos decode on the CPU on this system build from now on: [reason] says why ("decoder crash", "crash
+  /// while hardware video played", …) and [details] what was seen (the exit line).
+  void noteDecoderCrash({required String reason, String? details}) {
     _decoderCrashedOn = DeviceProfile.systemBuild;
     _storage.write(AppConstants.kDecoderCrashedOn, _decoderCrashedOn);
+    _storage.write(AppConstants.kDecoderSwitch, {
+      'build': _decoderCrashedOn,
+      'reason': reason,
+      'details': ?details,
+      'schema': decoderSwitchSchema,
+      'at': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  /// A switch to software decoding made before [decoderSwitchSchema] (no record of why, before the open-files
+  /// fix) gets hardware decoding back, once per phone: a HONOR phone on Android 17 was moved by exits of the
+  /// fd leak (one of them landing in MediaCodec_loop, one a tombstone-less SIGABRT), and software decoding
+  /// drains the battery. A decoder crash after that switches the build again, for good (schema 2 is never
+  /// retried, and the retry is marked done).
+  void _retryOldDecoderSwitch() {
+    if (_decoderCrashedOn == null || _storage.read<bool>(AppConstants.kDecoderRetried) == true) return;
+    final schema = decoderSwitch?['schema'] as int? ?? 0;
+    if (schema >= decoderSwitchSchema) return;
+    _storage.write(AppConstants.kDecoderRetried, true);
+    _decoderCrashedOn = null;
+    _storage.remove(AppConstants.kDecoderCrashedOn);
+    _storage.remove(AppConstants.kDecoderSwitch);
+    hardwareTriedAgain = true;
+    debugPrint('[Video] hardware decoding tried again: the earlier crash came before the open-files fix');
   }
 
   /// Smart data saver (DataSaverService): Auto (on while the network is metered), Always or Off.
@@ -71,9 +108,11 @@ class SettingsService extends GetxService {
     videoAutoplayNext.value = _storage.read<bool>(AppConstants.kVideoAutoplayNext) ?? true;
     _decoderCrashedOn = _storage.read<String>(AppConstants.kDecoderCrashedOn);
     if (_storage.read<bool>(AppConstants.kVideoHardwareDecoding) == false) {
-      if (_decoderCrashedOn == null) noteDecoderCrash(); // the earlier switch was off: keep it so for now
+      // The earlier switch was off: the person's own choice, kept until the next system update.
+      if (_decoderCrashedOn == null) noteDecoderCrash(reason: 'the earlier hardware decoding switch was off');
       _storage.remove(AppConstants.kVideoHardwareDecoding);
     }
+    _retryOldDecoderSwitch();
     dataSaverMode.value = DataSaverMode.parse(_storage.read<String>(AppConstants.kDataSaverMode));
     captureMedia.value = _storage.read<bool>(AppConstants.kCaptureMedia) ?? true;
     clipboardLinks.value = _storage.read<bool>(AppConstants.kClipboardLinks) ?? true;

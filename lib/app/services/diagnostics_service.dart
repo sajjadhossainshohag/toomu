@@ -84,10 +84,14 @@ class DiagnosticsService extends GetxService {
         add(exitLine(e));
       }
       bool duringVideo(Map e) => videoSince != null && (e['time'] as int) >= videoSince && crashDuringVideo(e);
-      if (exits.any((e) => decoderCrash(e) || duringVideo(e)) && Get.isRegistered<SettingsService>()) {
+      final blamed = exits.where((e) => decoderCrash(e) || duringVideo(e)).firstOrNull;
+      if (blamed != null && Get.isRegistered<SettingsService>()) {
         final settings = SettingsService.to;
         if (settings.hardwareDecoding) {
-          settings.noteDecoderCrash();
+          settings.noteDecoderCrash(
+            reason: decoderCrash(blamed) ? 'decoder crash' : 'crash while hardware video played',
+            details: exitLine(blamed),
+          );
           add('[Video] the phone\'s video decoder crashed the app: software decoding on this Android version '
               '(hardware again after a system update)');
         }

@@ -61,6 +61,8 @@ abstract class AppConstants {
   /// Earlier switch (Settings → Video player → Hardware decoding); read once to carry its "off" over.
   static const kVideoHardwareDecoding = 'video_hardware_decoding';
   static const kDecoderCrashedOn = 'video_decoder_crashed_on';
+  static const kDecoderSwitch = 'video_decoder_switch';
+  static const kDecoderRetried = 'video_decoder_retried';
   static const kCaptureMedia = 'browser_capture_media';
   static const kClipboardLinks = 'clipboard_links';
   static const kUsagePingDay = 'usage_ping_day';
