@@ -16,6 +16,8 @@ import '../core/utils/frame_stats.dart';
 import '../core/utils/host_os.dart';
 import '../core/utils/open_files.dart';
 import '../core/utils/subtitles.dart';
+import '../core/utils/video_frame_rate.dart';
+import '../core/utils/zero_copy.dart';
 import '../data/models/video_item.dart';
 import '../data/models/youtube_stream.dart';
 import '../data/providers/local_video_provider.dart';
@@ -192,6 +194,10 @@ class VideoSessionService extends GetxService {
         syncMedia();
       }),
       player.stream.duration.listen((_) => syncMedia()),
+      // The video's frame rate once its picture is known (each video, each quality), for the screen rate.
+      player.stream.videoParams.listen((v) {
+        if (_active && videoFps.value == null && (v.dw ?? 0) > 0) unawaited(readFps());
+      }),
       player.stream.rate.listen((_) => syncMedia()),
       // Seeks (from anywhere) move the media controls' seek bar.
       player.stream.position.listen(_checkDrift),
@@ -313,6 +319,7 @@ class VideoSessionService extends GetxService {
     if (!_active || _videoOff == !on) return;
     _videoOff = !on;
     _markHardwareVideo();
+    _video?.notifier.value?.videoOff = !on; // a new surface in zero-copy mode must not turn it back on
     final debug = debugVideoTrack;
     if (debug != null) return debug(on);
     player.setVideoTrack(on ? VideoTrack.auto() : VideoTrack.no());
@@ -328,13 +335,69 @@ class VideoSessionService extends GetxService {
 
   /// Keeps DiagnosticsService's marker while the phone's hardware decoder is at work (Android, a video
   /// playing with its picture on), so a crash with no tombstone in that time is put down to the decoder.
-  void _markHardwareVideo() => DiagnosticsService.hardwareVideo(hardwareVideoPlaying(
-        android: Platform.isAndroid,
-        hardware: _androidHwdecNow != 'no' && !_softwareNow,
-        active: _active,
-        playing: playing.value,
-        pictureOn: !_videoOff,
-      ));
+  void _markHardwareVideo() => DiagnosticsService.hardwareVideo(
+        hardwareVideoPlaying(
+          android: Platform.isAndroid,
+          hardware: _androidHwdecNow != 'no' && !_softwareNow,
+          active: _active,
+          playing: playing.value,
+          pictureOn: !_videoOff,
+        ),
+        zeroCopy: _zeroCopyNow,
+      );
+
+  /// Set by the player screen: it is in picture-in-picture (a video opened then doesn't start zero-copy).
+  bool inPip = false;
+
+  /// This video is drawn zero-copy ([ZeroCopy]).
+  bool _zeroCopyNow = false;
+  bool get zeroCopyNow => _zeroCopyNow;
+
+  /// Records the output and decoder [_useOutput] sets (tests have no player).
+  @visibleForTesting
+  void Function(String vo, String hwdec)? debugOutput;
+
+  /// mpv's output and decoder for what plays next. A change of output goes the way media_kit takes a new surface
+  /// for `mediacodec_embed`: the video track off (the decoder lets go of the surface), the decoder and the output
+  /// set, then the track back on (unless the video is off), so the surface never has two users at once.
+  /// Returns false when [vo] could not be set (the decoder is then the copy's, [androidHwdec] or the CPU).
+  Future<bool> _useOutput(String vo, String hwdec) async {
+    final debug = debugOutput;
+    if (debug != null) {
+      debug(vo, hwdec);
+      return true;
+    }
+    final mpv = _player?.platform;
+    if (mpv is! NativePlayer) return false;
+    void log(Object e) => debugPrint('[Video] output $vo: $e');
+    // The first video: media_kit_video may still be making its output (waited for only to leave mpv's own).
+    var out = _video?.notifier.value;
+    if (out == null && vo != ZeroCopy.copyOutput) {
+      try {
+        out = await _video?.platform.future.timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+    final now = out?.output ?? ZeroCopy.copyOutput;
+    if (now == vo) {
+      await mpv.setProperty('hwdec', hwdec).catchError(log);
+      return true;
+    }
+    if (out == null || out.output == null) {
+      // Never the direct decoder without its own output: that is the surface race of mpv's `mediacodec`.
+      await mpv.setProperty('hwdec', hwdec == ZeroCopy.hwdec ? _androidHwdecNow : hwdec).catchError(log);
+      return false;
+    }
+    try {
+      await mpv.setProperty('vid', 'no');
+      await mpv.setProperty('hwdec', hwdec);
+      await out.setOutput(vo);
+      if (!_videoOff) await mpv.setProperty('vid', 'auto');
+      return true;
+    } catch (e) {
+      log(e);
+      return false;
+    }
+  }
 
   @visibleForTesting
   static bool hardwareVideoPlaying({
@@ -379,6 +442,13 @@ class VideoSessionService extends GetxService {
     debugPrint('[Video] $_softwareAfter broken frame timestamps: software decoding for this video');
     _softwareNow = true;
     _markHardwareVideo();
+    if (_zeroCopyNow) {
+      // A zero-copy output shows no frame decoded on the CPU: back to mpv's own renderer first.
+      _zeroCopyNow = false;
+      _markHardwareVideo();
+      await _useOutput(ZeroCopy.copyOutput, 'no');
+      return;
+    }
     final debug = debugHwdec;
     if (debug != null) return debug('no');
     final mpv = _player?.platform;
@@ -464,6 +534,11 @@ class VideoSessionService extends GetxService {
     // Sidecar subtitles are added explicitly in openItem; mpv's own search would add them twice.
     set('sub-auto', 'no');
     set('osd-level', '0');
+    // One picture per video frame, timed by the audio: the video surface makes Flutter draw a frame for each
+    // picture mpv hands it, so mpv's display-synced modes (redrawing at the screen's rate, blending frames)
+    // would have the app redraw 60-120 times a second for a 24-30 fps video. mpv's defaults, kept on purpose.
+    set('video-sync', 'audio');
+    set('interpolation', 'no');
   }
 
   Future<void> logDecoder() async {
@@ -472,12 +547,28 @@ class VideoSessionService extends GetxService {
     try {
       final codec = await mpv.getProperty('video-codec');
       final hw = await mpv.getProperty('hwdec-current');
-      debugPrint('[Video] decoding ${codec.split(' ').first} ${player.state.width}x${player.state.height} with '
-          '${hw.isEmpty || hw == 'no' ? 'software (CPU)' : 'hardware ($hw)'}');
+      final fps = await readFps();
+      debugPrint('[Video] decoding ${codec.split(' ').first} ${player.state.width}x${player.state.height}'
+          '${fps == null ? '' : ' ${VideoFrameRate.label(fps)} fps'} with '
+          '${hw.isEmpty || hw == 'no' ? 'software (CPU)' : 'hardware (${zeroCopyLabel(hw, zeroCopy: _zeroCopyNow)})'}');
     } catch (e) {
       debugPrint('[Video] decoder unknown: $e');
     }
   }
+
+  /// The playing video's own frame rate (mpv's, from the file or measured), or null before it is known. Kept in
+  /// [videoFps], which the player screen sends to Android as the screen rate it wants while full screen.
+  Future<double?> readFps() async {
+    final mpv = _player?.platform;
+    if (mpv is! NativePlayer) return null;
+    Future<String?> prop(String name) => mpv.getProperty(name).then<String?>((v) => v, onError: (Object _) => null);
+    final fps = VideoFrameRate.parse(await prop('container-fps'), await prop('estimated-vf-fps'));
+    if (_active) videoFps.value = fps;
+    return fps;
+  }
+
+  /// See [readFps]; null for a new video until it is read.
+  final videoFps = Rxn<double>();
 
   /// Android's hardware decoding, copied into memory and drawn from there. mpv's direct path ("mediacodec",
   /// media_kit's pick) decodes into the video surface, which doesn't exist yet when a file opens ("Both surface
@@ -495,15 +586,17 @@ class VideoSessionService extends GetxService {
     final mpv = _player?.platform;
     if (mpv is! NativePlayer) return;
     try {
+      final fps = await readFps();
       debugPrint(healthLine(
         after: after,
-        hwdec: await mpv.getProperty('hwdec-current'),
+        hwdec: zeroCopyLabel(await mpv.getProperty('hwdec-current'), zeroCopy: _zeroCopyNow),
         dropped: await mpv.getProperty('frame-drop-count'),
         decoderDropped: await mpv.getProperty('decoder-frame-drop-count'),
         memoryMb: ProcessInfo.currentRss >> 20,
         heat: await DiagnosticsService.heatNow(),
         files: Platform.isAndroid ? (await OpenFiles.count())?.line : null,
         battery: Platform.isAndroid ? _battery.line() : null,
+        video: VideoFrameRate.healthPart(width: player.state.width, height: player.state.height, fps: fps),
         frames: FrameStatsLog.video.line(),
       ));
       _battery.reset();
@@ -589,12 +682,13 @@ class VideoSessionService extends GetxService {
     required String heat,
     String? files,
     String? battery,
+    String? video,
     String? frames,
   }) {
     final decoder = hwdec.isEmpty || hwdec == 'no' ? 'software decoding (CPU)' : 'hardware decoding ($hwdec)';
     return '[Video] after $after: $decoder; frames dropped $dropped (late to the screen), '
         '$decoderDropped (decoder too slow); app memory $memoryMb MB; phone $heat${files == null ? '' : '; $files'}'
-        '${battery == null ? '' : '; $battery'}${frames == null ? '' : '; $frames'}';
+        '${battery == null ? '' : '; $battery'}${video == null ? '' : '; $video'}${frames == null ? '' : '; $frames'}';
   }
 
   /// Opens [item] in the player (at [start] if given): a file, or a stream
@@ -617,15 +711,18 @@ class VideoSessionService extends GetxService {
     final mpv = p.platform;
     _filesGuard.reset();
     _battery.reset();
+    videoFps.value = null;
     FrameStatsLog.video.reset(hz: FrameStatsLog.hz);
     _collects = 0;
     _badTimestamps = 0;
     _softwareNow = false;
-    // Android: the decoder Settings asks for (also undoes the software fallback of the last video).
-    final hwdec = Platform.isAndroid ? _androidHwdecNow : _hwdecBefore;
+    final hwdec = _hwdecBefore;
     _hwdecBefore = null;
+    if (Platform.isAndroid || debugOutput != null) await _androidOutputFor(item);
     if (mpv is NativePlayer) {
-      if (hwdec != null) await mpv.setProperty('hwdec', hwdec).catchError((Object e) => debugPrint('[Video] hwdec: $e'));
+      if (hwdec != null && !Platform.isAndroid) {
+        await mpv.setProperty('hwdec', hwdec).catchError((Object e) => debugPrint('[Video] hwdec: $e'));
+      }
       // YouTube's loudness normalization: a loud video is turned down to YouTube's level, as in its app.
       // Set per open (mpv keeps filters for later files), so other videos play as they are.
       await mpv
@@ -650,6 +747,40 @@ class VideoSessionService extends GetxService {
       play: play,
     );
   }
+
+  /// Android: the decoder Settings asks for (also undoes the software fallback of the last video), drawn
+  /// zero-copy where that is being tried and suits [item].
+  Future<void> _androidOutputFor(VideoItem item) async {
+    _zeroCopyNow = zeroCopyFor(item);
+    _markHardwareVideo();
+    final ok = await _useOutput(
+      _zeroCopyNow ? ZeroCopy.output : ZeroCopy.copyOutput,
+      _zeroCopyNow ? ZeroCopy.hwdec : _androidHwdecNow,
+    );
+    if (!ok && _zeroCopyNow) {
+      _zeroCopyNow = false;
+      _markHardwareVideo();
+    }
+  }
+
+  @visibleForTesting
+  Future<void> debugUseOutputFor(VideoItem item) => _androidOutputFor(item);
+
+  /// mpv's `hwdec-current` as the log says it: "mediacodec, zero-copy" while drawn zero-copy.
+  @visibleForTesting
+  static String zeroCopyLabel(String hwdec, {required bool zeroCopy}) =>
+      zeroCopy && hwdec.isNotEmpty && hwdec != 'no' ? '$hwdec, zero-copy' : hwdec;
+
+  /// Whether [item] is drawn zero-copy: Android, the Diagnostics test on and safe on this build
+  /// ([SettingsService.zeroCopyAllowed]), and a video that suits it ([ZeroCopy.use]).
+  @visibleForTesting
+  bool zeroCopyFor(VideoItem item) => ZeroCopy.use(
+        android: Platform.isAndroid || debugOutput != null,
+        allowed: Get.isRegistered<SettingsService>() && SettingsService.to.zeroCopyAllowed,
+        private: private,
+        inPip: inPip,
+        item: item,
+      );
 
   /// One mpv "file" made of a video stream and a separate audio stream
   /// (mpv's EDL format, with the same headers mpv's own YouTube support
@@ -807,7 +938,10 @@ class VideoSessionService extends GetxService {
     }
     // _videoOff stays: mpv keeps video off for later files too, so the next video must turn it back on.
     _player?.stop();
-    _outsideBuild(() => playing.value = false);
+    _outsideBuild(() {
+      playing.value = false;
+      videoFps.value = null;
+    });
     DiagnosticsService.hardwareVideo(false);
   }
 
