@@ -51,6 +51,17 @@ abstract class PlatformVideoController {
     int? height,
   });
 
+  /// Toomu patch (Android, AndroidVideoController): mpv's video output for the files opened from now on
+  /// ('gpu', or 'mediacodec_embed': the decoder draws straight into the video surface). No-op elsewhere.
+  Future<void> setOutput(String vo) async {}
+
+  /// Toomu patch (Android): the video output in use, or null where it can't be switched.
+  String? get output => null;
+
+  /// Toomu patch (Android): the app turned the video track off (`vid=no`), so re-applying the surface for
+  /// 'mediacodec_embed' must not turn it back on.
+  bool videoOff = false;
+
   /// A [Future] that completes when the first video frame has been rendered.
   Future<void> get waitUntilFirstFrameRendered =>
       waitUntilFirstFrameRenderedCompleter.future;

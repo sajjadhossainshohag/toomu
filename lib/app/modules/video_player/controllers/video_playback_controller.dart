@@ -16,6 +16,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/utils/frame_probe.dart';
 import '../../../core/utils/host_os.dart';
 import '../../../core/utils/throttle.dart';
+import '../../../core/utils/video_frame_rate.dart';
 import '../../../core/values/app_constants.dart';
 import '../../../data/models/video_item.dart';
 import '../../../data/repositories/video_resume_repository.dart';
@@ -250,6 +251,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   Duration? _savedAt;
 
   late final void Function(MethodCall call) _screenHandler = _onPlatformCall;
+  List<Worker> _frameRateWorkers = const [];
 
   @override
   void onInit() {
@@ -306,6 +308,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       }),
       player.stream.height.listen((_) => _syncAspect()),
     ]);
+    watchFrameRate();
     if (!HostOs.isWindows) _platform.invokeMethod<bool>('pipSupported').then((v) => pipSupported.value = (v ?? false) && !_session.private);
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _savePosition(onlyIfMoved: true));
     // Long playback: a line every 10 minutes (decoder, dropped frames, memory, heat), so a video that stops
@@ -342,6 +345,8 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _liveSeek.cancel();
     _positionThrottle.cancel();
+    releaseFrameRate();
+    _session.inPip = false;
     if (!HostOs.isWindows) _platform.invokeMethod<void>('updatePip', {'autoEnter': false, 'playing': false});
     // Background play on + playing → the audio continues after leaving the
     // player (notification + mini bar); otherwise the session ends.
@@ -433,6 +438,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       case 'pipChanged':
         final entered = call.arguments == true;
         inPip.value = entered;
+        _session.inPip = entered;
         if (entered) {
           controlsVisible.value = false;
           feedback.value = null;
@@ -871,7 +877,54 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   final exiting = false.obs;
 
   /// Set by the view: the small player above the watch page is showing.
-  bool watching = false;
+  bool get watching => _watching;
+  bool _watching = false;
+  set watching(bool v) {
+    if (v == _watching) return;
+    _watching = v;
+    _syncFrameRate();
+  }
+
+  /// Follows what decides the screen rate ([_syncFrameRate]); called by [onInit].
+  @visibleForTesting
+  void watchFrameRate() {
+    _frameRateWorkers = [
+      for (final rx in <RxInterface<Object?>>[playing, inPip, _session.videoFps, _session.audioOnly, _session.minimized])
+        ever(rx, (_) => _syncFrameRate()),
+    ];
+  }
+
+  /// The player screen closes (or shrinks into the corner box): the app's usual rate again.
+  @visibleForTesting
+  void releaseFrameRate() {
+    for (final w in _frameRateWorkers) {
+      w.dispose();
+    }
+    _frameRateWorkers = const [];
+    _syncFrameRate(closing: true);
+  }
+
+  /// The screen rate last asked of Android for the playing video (null: the app's usual, fastest rate).
+  double? _sentFps;
+
+  /// While the video plays full screen, Android's screen runs at a rate that suits its frames (MainActivity →
+  /// DisplayRate: 30 fps → 60 Hz on a 120 Hz phone) instead of the fastest; anything else gives the usual back.
+  void _syncFrameRate({bool closing = false}) {
+    if (HostOs.isWindows) return;
+    final fps = closing
+        ? null
+        : VideoFrameRate.wanted(
+            android: HostOs.isAndroid,
+            playing: playing.value,
+            fullScreen: !_watching && !_session.minimized.value,
+            inPip: inPip.value,
+            pictureOn: !_session.audioOnly.value,
+            fps: _session.videoFps.value,
+          );
+    if (fps == _sentFps) return;
+    _sentFps = fps;
+    _platform.invokeMethod<void>('videoFrameRate', {'fps': fps}).catchError((Object _) {});
+  }
 
   bool _minimizing = false;
 

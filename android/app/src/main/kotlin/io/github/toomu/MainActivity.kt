@@ -149,6 +149,12 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var diagnosticsChannel: MethodChannel? = null
     private var sentRate = 0f
 
+    /**
+     * The frame rate of the video playing full screen (the player sends it while it plays, null otherwise): the
+     * screen then runs at a rate that suits it instead of the fastest ([DisplayRate.pick]).
+     */
+    private var videoFps: Float? = null
+
     /** The last "[Display] …" line (Dart reads the first one; later changes are sent to its log). */
     private var displayLine: String? = null
 
@@ -165,13 +171,13 @@ class MainActivity : AudioServiceFragmentActivity() {
         val current = d.mode.toRate()
         val powerSave = (getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode
         val inPip = isInPictureInPictureMode
-        val picked = DisplayRate.pick(modes, current, powerSave, inPip)
+        val picked = DisplayRate.pick(modes, current, powerSave, inPip, videoFps)
         val id = picked?.id ?: 0
         if (window.attributes.preferredDisplayModeId != id) {
             window.attributes = window.attributes.also { it.preferredDisplayModeId = id }
         }
         if (inPip) return // the log line stays the full-screen one
-        val line = DisplayRate.line(modes, current, picked, powerSave)
+        val line = DisplayRate.line(modes, current, picked, powerSave, videoFps)
         if (line != displayLine) {
             if (displayLine != null) videoChannel?.invokeMethod("log", line)
             displayLine = line
@@ -615,6 +621,12 @@ class MainActivity : AudioServiceFragmentActivity() {
                     }
                     "updatePip" -> {
                         updatePipParams(call)
+                        result.success(null)
+                    }
+                    // The video playing full screen and its frame rate, or null when that ends (see [videoFps]).
+                    "videoFrameRate" -> {
+                        videoFps = call.argument<Number>("fps")?.toFloat()?.takeIf { it > 0f }
+                        applyDisplayRate()
                         result.success(null)
                     }
                     "startBackground", "updateBackground" -> {
