@@ -34,6 +34,8 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart' show ClosedCapti
 import '../../../core/utils/chapters.dart';
 import '../../watch_together/views/watch_together_sheet.dart';
 import '../../tv_link/views/tv_link_sheet.dart';
+import '../../../services/watch_together_service.dart';
+import '../views/player_menu_sheet.dart';
 
 /// What to play: a list (e.g. a folder) and where to start.
 class VideoPlaylist {
@@ -292,6 +294,8 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
         if (v > Duration.zero) unawaited(_readFileChapters());
       }),
       player.stream.rate.listen((v) => rate.value = v),
+      player.stream.tracks.listen(_followTracks),
+      player.stream.track.listen(_followTrack),
       player.stream.completed.listen((done) {
         if (done) onCompleted();
       }),
@@ -319,6 +323,8 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       position.value = player.state.position;
       duration.value = player.state.duration;
       rate.value = player.state.rate;
+      _followTracks(player.state.tracks);
+      _followTrack(player.state.track);
       _syncPlatform();
       unawaited(_readFileChapters());
       final at = _startAt;
@@ -958,46 +964,147 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     _scheduleHide();
   }
 
-  /// The top bar's More (a narrow phone or a large font): the buttons that didn't fit beside the others.
-  /// [pip]: picture-in-picture is under More too.
-  Future<void> moreActions({bool pip = false}) async {
-    _hideTimer?.cancel();
+  // ------------------------------------------------------------ ⋮ sheet
+
+  /// The file's subtitle and audio tracks and the ones on, from mpv: the top bar's CC button and the ⋮ sheet's
+  /// values follow them.
+  final subtitleTracks = <SubtitleTrack>[].obs;
+  final subtitleTrack = Rxn<SubtitleTrack>();
+  final audioTracks = <AudioTrack>[].obs;
+  final audioTrack = Rxn<AudioTrack>();
+
+  /// Bumped when a YouTube video's list of subtitles comes in (it isn't a track until one is picked).
+  final _captionsIn = 0.obs;
+
+  static bool _real(String id) => id != 'auto' && id != 'no';
+
+  void _followTracks(Tracks t) {
+    subtitleTracks.assignAll(t.subtitle.where((s) => _real(s.id)));
+    audioTracks.assignAll(t.audio.where((a) => _real(a.id)));
+  }
+
+  void _followTrack(Track t) {
+    subtitleTrack.value = t.subtitle;
+    audioTrack.value = t.audio;
+  }
+
+  /// The video has subtitles to show: its own, added ones, or YouTube's.
+  bool get hasSubtitles {
+    _captionsIn.value;
+    if (subtitleTracks.isNotEmpty) return true;
+    final id = items.isEmpty ? null : current.youtubeId;
+    return (_captions[id] ?? const []).isNotEmpty;
+  }
+
+  /// Subtitles are on screen now.
+  bool get subtitlesOn {
+    final t = subtitleTrack.value;
+    return t != null && _real(t.id);
+  }
+
+  /// The ⋮ sheet's rows, most used first; a row is left out where its button used to be (private folder,
+  /// no picture-in-picture, one audio track, a file without qualities).
+  List<PlayerMenuEntry> get menuEntries {
+    final item = items.isEmpty ? null : current;
+    final quality = item == null || item.qualities.isEmpty
+        ? null
+        : item.currentQuality?.shortLabel ?? item.quality ?? 'Auto';
+    final r = rate.value;
+    final sub = subtitleTrack.value;
+    final audio = audioTrack.value;
     final bg = backgroundPlay.value;
-    final picked = await showOptionSheet<String>(
-      title: 'More',
-      options: [
-        SheetOption(
-          value: 'background',
-          label: 'Background play',
-          subtitle: bg ? 'On' : 'Off',
-          icon: bg ? Icons.headphones_rounded : Icons.headset_off_rounded,
+    final room = !isPrivate && WatchTogetherService.to.role.value != TogetherRole.none;
+    return [
+      if (quality != null)
+        PlayerMenuEntry(action: PlayerMenuAction.quality, icon: Icons.tune_rounded, label: 'Quality', value: quality),
+      PlayerMenuEntry(
+        action: PlayerMenuAction.speed,
+        icon: Icons.slow_motion_video_rounded,
+        label: 'Playback speed',
+        value: r == 1 ? 'Normal' : '${r}x',
+      ),
+      PlayerMenuEntry(
+        action: PlayerMenuAction.subtitles,
+        icon: Icons.closed_caption_rounded,
+        label: 'Subtitles',
+        value: subtitlesOn ? _trackLabel(sub!.title, sub.language, sub.id) : 'Off',
+      ),
+      if (audioTracks.length > 1)
+        PlayerMenuEntry(
+          action: PlayerMenuAction.audioTrack,
+          icon: Icons.audiotrack_rounded,
+          label: 'Audio track',
+          value: audio == null || !_real(audio.id) ? null : _trackLabel(audio.title, audio.language, audio.id),
         ),
-        if (pip)
-          const SheetOption(value: 'pip', label: 'Picture-in-picture', icon: Icons.picture_in_picture_alt_rounded),
-        if (!isPrivate) ...[
-          const SheetOption(value: 'together', label: 'Watch together', icon: Icons.groups_rounded),
-          const SheetOption(value: 'tv', label: 'Play on TV', icon: Icons.tv_rounded),
-        ],
-        const SheetOption(value: 'audio', label: 'Audio', icon: Icons.audiotrack_rounded),
-        const SheetOption(value: 'subtitles', label: 'Subtitles', icon: Icons.subtitles_rounded),
-      ],
-    );
+      PlayerMenuEntry(
+        action: PlayerMenuAction.audioOnly,
+        icon: Icons.headphones_rounded,
+        label: 'Audio only',
+        value: audioOnly.value ? 'On' : 'Off',
+        active: audioOnly.value,
+      ),
+      PlayerMenuEntry(
+        action: PlayerMenuAction.backgroundPlay,
+        icon: bg ? Icons.headphones_rounded : Icons.headset_off_rounded,
+        label: 'Background play',
+        value: bg ? 'On' : 'Off',
+        group: 1,
+        active: bg,
+      ),
+      if (pipSupported.value)
+        const PlayerMenuEntry(
+          action: PlayerMenuAction.pip,
+          icon: Icons.picture_in_picture_alt_rounded,
+          label: 'Picture-in-picture',
+          group: 1,
+        ),
+      if (!isPrivate)
+        PlayerMenuEntry(
+          action: PlayerMenuAction.watchTogether,
+          icon: Icons.groups_rounded,
+          label: 'Watch together',
+          value: room ? 'In a room' : null,
+          group: 2,
+          active: room,
+        ),
+    ];
+  }
+
+  /// The top bar's ⋮: everything not needed every day. The controls stay up while it is open (the video plays
+  /// on under it); a row's own picker opens after it closes.
+  Future<void> moreActions() async {
+    _hideTimer?.cancel();
+    final picked = await PlayerMenuSheet.show(menuEntries);
     switch (picked) {
-      case 'background':
-        toggleBackgroundPlay();
-      case 'pip':
-        await enterPip();
-      case 'together':
-        await watchTogether();
-      case 'tv':
-        await playOnTv();
-      case 'audio':
-        await pickAudioTrack();
-      case 'subtitles':
+      case PlayerMenuAction.quality:
+        await pickQuality();
+      case PlayerMenuAction.speed:
+        await pickSpeed();
+      case PlayerMenuAction.subtitles:
         await pickSubtitle();
-      default:
+      case PlayerMenuAction.audioTrack:
+        await pickAudioTrack();
+      case PlayerMenuAction.audioOnly:
+        toggleAudioOnly();
+      case PlayerMenuAction.backgroundPlay:
+        toggleBackgroundPlay();
+      case PlayerMenuAction.pip:
+        await enterPip();
+      case PlayerMenuAction.watchTogether:
+        await watchTogether();
+      case null:
         _scheduleHide();
     }
+  }
+
+  /// Audio only on or off (the ⋮ sheet; the Audio menu has it too).
+  void toggleAudioOnly() {
+    _session.setAudioOnly(!audioOnly.value);
+    _flash(
+      audioOnly.value ? Icons.headphones_rounded : Icons.videocam_rounded,
+      audioOnly.value ? 'Audio only' : 'Video on',
+    );
+    showControls();
   }
 
   Future<void> pickSpeed() async {
@@ -1104,7 +1211,9 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       _captionsPending[id] = Get.find<YoutubeController>()
           .captionTracks(id)
           .then((list) {
-            if (!isClosed) _captions[id] = list;
+            if (isClosed) return;
+            _captions[id] = list;
+            _captionsIn.value++;
           }, onError: (Object e) => debugPrint('[Video] YouTube subtitles for $id: $e'))
           .whenComplete(() => _captionsPending.remove(id));
     }

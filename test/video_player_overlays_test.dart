@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:toomu/app/data/models/video_item.dart';
 import 'package:toomu/app/modules/video_player/controllers/video_playback_controller.dart';
+import 'package:toomu/app/modules/video_player/views/player_menu_sheet.dart';
 import 'package:toomu/app/modules/video_player/views/video_player_view.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:toomu/app/services/settings_service.dart';
 import 'package:toomu/app/services/storage_service.dart';
 import 'package:toomu/app/services/video_session_service.dart';
@@ -16,9 +18,29 @@ import 'support/temp_storage.dart';
 
 class _FakePlayback extends VideoPlaybackController {
   final seeks = <int>[];
+  final did = <String>[];
 
   @override
   void seekBy(int seconds) => seeks.add(seconds);
+
+  @override
+  Future<void> pickQuality() async => did.add('quality');
+  @override
+  Future<void> pickSpeed() async => did.add('speed');
+  @override
+  Future<void> pickSubtitle() async => did.add('subtitles');
+  @override
+  Future<void> pickAudioTrack() async => did.add('audio track');
+  @override
+  void toggleAudioOnly() => did.add('audio only');
+  @override
+  void toggleBackgroundPlay() => did.add('background play');
+  @override
+  Future<void> enterPip() async => did.add('pip');
+  @override
+  Future<void> watchTogether() async => did.add('watch together');
+  @override
+  Future<void> playOnTv() async => did.add('tv');
 
   @override
   // ignore: must_call_super
@@ -74,10 +96,9 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: VideoPlayerView()));
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.text('1080p'), findsOneWidget, reason: 'the top bar shows 1080p, not 1080p60');
-    final rotate = tester.getRect(find.byTooltip('Rotate'));
-    expect(rotate.right, lessThanOrEqualTo(337), reason: 'the last button is on screen');
-    expect(rotate.top, lessThan(80), reason: 'the buttons stay at the top, not in the middle of the video');
+    final more = tester.getRect(find.byTooltip('More'));
+    expect(more.right, lessThanOrEqualTo(337), reason: 'the last button is on screen');
+    expect(more.top, lessThan(80), reason: 'the buttons stay at the top, not in the middle of the video');
   });
 
   Future<void> openWide(WidgetTester tester, Size size, {double textScale = 1, bool private = false}) async {
@@ -118,64 +139,143 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets(
-    'with Watch together and Play on TV in the top bar its buttons are still big enough to tap on a 360 dp phone',
-    (tester) async {
-      await openWide(tester, const Size(1600, 900));
-      final full = tester.getRect(find.byTooltip('Rotate')).width;
-      await tester.pumpWidget(const SizedBox());
-      Get.reset();
+  _FakePlayback playback() => Get.find<VideoPlaybackController>() as _FakePlayback;
 
-      for (final (size, scale) in const [(Size(360, 640), 1.0), (Size(320, 568), 1.0), (Size(360, 640), 2.0)]) {
-        await openWide(tester, size, textScale: scale);
-        expect(tester.takeException(), isNull);
-        final rotate = tester.getRect(find.byTooltip('Rotate'));
-        expect(rotate.right, lessThanOrEqualTo(size.width));
-        // A doubled font: the speed and quality texts alone are wider than the room, so only no overflow.
-        if (scale == 1) {
-          expect(
-            rotate.width,
-            greaterThanOrEqualTo(full * 0.6),
-            reason: '$size ×$scale: the buttons shrank to ${(rotate.width / full * 100).round()} % of their size',
-          );
-        }
-        await tester.pumpWidget(const SizedBox());
-        Get.reset();
-      }
-    },
-  );
+  /// The bar's moved buttons, by their old tooltips.
+  const moved = ['Background play', 'Picture-in-picture', 'Watch together', 'Audio'];
 
-  testWidgets('a narrow phone keeps Watch together, Play on TV, Audio and Subtitles one tap away under More', (
-    tester,
-  ) async {
+  testWidgets('the top bar shows only the daily buttons and the rest are in the ⋮ sheet', (tester) async {
     await openWide(tester, const Size(360, 640));
+    expect(tester.takeException(), isNull);
+    for (final t in ['Back', 'Play on TV', 'More']) {
+      expect(find.byTooltip(t), findsOneWidget, reason: t);
+    }
+    for (final t in moved) {
+      expect(find.byTooltip(t), findsNothing, reason: '$t is in the ⋮ sheet now');
+    }
+    expect(find.byTooltip('Subtitles'), findsNothing, reason: 'no CC button for a video without subtitles');
+    expect(find.text('1080p'), findsNothing, reason: 'quality is in the sheet');
+    expect(find.text('1.75x'), findsNothing, reason: 'speed is in the sheet');
+    // Rotate is still on the video, in the bottom row beside the aspect button.
+    expect(tester.getRect(find.byTooltip('Rotate')).top, greaterThan(320));
+
+    // Every top bar button is a full 48 dp tap target.
+    for (final t in ['Back', 'Play on TV', 'More']) {
+      final r = tester.getRect(find.byTooltip(t));
+      expect(r.width, greaterThanOrEqualTo(48), reason: t);
+      expect(r.height, greaterThanOrEqualTo(48), reason: t);
+    }
+
+    playback().subtitleTracks.add(SubtitleTrack('1', 'English', 'en'));
+    await tester.pump();
+    expect(find.byTooltip('Subtitles'), findsOneWidget, reason: 'the video has subtitles: CC in the bar');
+
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
-    for (final label in ['Background play', 'Watch together', 'Play on TV', 'Audio', 'Subtitles']) {
-      expect(find.text(label), findsOneWidget, reason: label);
+    final rows = ['Quality', 'Playback speed', 'Subtitles', 'Audio only', 'Background play', 'Picture-in-picture', 'Watch together'];
+    for (final r in rows) {
+      expect(find.text(r), findsOneWidget, reason: r);
     }
+    final tops = [for (final r in rows) tester.getTopLeft(find.text(r)).dy];
+    expect(tops, orderedEquals([...tops]..sort()), reason: 'most used first, in this order');
+    expect(find.text('1080p'), findsOneWidget, reason: 'the quality row shows the current one');
+    expect(find.text('1.75x'), findsOneWidget);
+    expect(find.text('Off'), findsWidgets, reason: 'subtitles and audio only are off');
+    expect(find.text('Play on TV'), findsNothing, reason: 'it has its own button');
+    expect(find.text('Audio track'), findsNothing, reason: 'one audio track: nothing to pick');
   });
 
-  testWidgets('the private folder\'s player has no Watch together or Play on TV, in the bar or under More', (
+  testWidgets('each moved action is reachable from the ⋮ sheet', (tester) async {
+    await openWide(tester, const Size(360, 640));
+    playback().audioTracks.addAll([AudioTrack('1', 'Hindi', 'hi'), AudioTrack('2', 'English', 'en')]);
+    playback().audioTrack.value = AudioTrack('1', 'Hindi', 'hi');
+    final expected = {
+      'Quality': 'quality',
+      'Playback speed': 'speed',
+      'Subtitles': 'subtitles',
+      'Audio track': 'audio track',
+      'Audio only': 'audio only',
+      'Background play': 'background play',
+      'Picture-in-picture': 'pip',
+      'Watch together': 'watch together',
+    };
+    for (final MapEntry(key: row, value: action) in expected.entries) {
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      if (row == 'Audio track') expect(find.text('Hindi • HI'), findsOneWidget, reason: 'the track playing now');
+      await tester.ensureVisible(find.text(row));
+      await tester.tap(find.text(row));
+      await tester.pumpAndSettle();
+      expect(playback().did.last, action, reason: row);
+      expect(find.text('Playback speed'), findsNothing, reason: 'the sheet closed');
+    }
+    await tester.tap(find.byTooltip('Play on TV'));
+    expect(playback().did.last, 'tv');
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('the controls stay up while the ⋮ sheet is open and hide again after it closes', (tester) async {
+    await openWide(tester, const Size(360, 640));
+    final c = playback()
+      ..playing.value = true // paused, the controls stay up anyway
+      ..showControls();
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 10));
+    expect(c.controlsVisible.value, isTrue, reason: 'the auto-hide waits while the sheet is open');
+    Get.back<void>();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    expect(c.controlsVisible.value, isFalse);
+  });
+
+  testWidgets('the private folder\'s player has no Watch together or Play on TV, in the bar or the ⋮ sheet', (
     tester,
   ) async {
     await openWide(tester, const Size(360, 640), private: true);
     expect(find.byTooltip('Watch together'), findsNothing);
     expect(find.byTooltip('Play on TV'), findsNothing);
-    if (find.byTooltip('More').evaluate().isNotEmpty) {
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Playback speed'), findsOneWidget);
+    expect(find.text('Watch together'), findsNothing);
+    expect(find.text('Play on TV'), findsNothing);
+  });
+
+  testWidgets('no picture-in-picture row where picture-in-picture isn\'t available', (tester) async {
+    await openWide(tester, const Size(360, 640));
+    playback().pipSupported.value = false;
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Picture-in-picture'), findsNothing);
+  });
+
+  testWidgets('no overflow at text scale 2.0, upright and in landscape, in the bar or the ⋮ sheet', (tester) async {
+    for (final size in const [Size(320, 568), Size(360, 640), Size(640, 360), Size(800, 360)]) {
+      await openWide(tester, size, textScale: 2);
+      playback().subtitleTracks.add(SubtitleTrack('1', 'A very long subtitle track name indeed', 'en'));
+      playback().subtitleTrack.value = playback().subtitleTracks.first;
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: '$size bar');
+      expect(tester.getRect(find.byTooltip('More')).right, lessThanOrEqualTo(size.width));
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
-      expect(find.text('Watch together'), findsNothing);
-      expect(find.text('Play on TV'), findsNothing);
+      expect(tester.takeException(), isNull, reason: '$size sheet');
+      expect(find.text('Quality'), findsOneWidget);
+      Get.back<void>();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      Get.reset();
     }
   });
 
-  testWidgets('a wide window shows every top bar button in the bar, no More', (tester) async {
+  testWidgets('full screen on a wide window: the ⋮ sheet stays phone-wide, in the middle', (tester) async {
     await openWide(tester, const Size(1280, 800));
-    for (final t in ['Background play', 'Watch together', 'Play on TV', 'Audio', 'Subtitles', 'Rotate']) {
-      expect(find.byTooltip(t), findsOneWidget, reason: t);
-    }
-    expect(find.byTooltip('More'), findsNothing);
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    final rows = tester.getRect(find.text('Playback speed'));
+    expect(rows.left, greaterThan((1280 - PlayerMenuSheet.maxWidth) / 2 - 1));
+    expect(rows.right, lessThan((1280 + PlayerMenuSheet.maxWidth) / 2 + 1));
   });
 
   int paintOrder(WidgetTester tester, Finder f) => tester.allElements.toList().indexOf(f.evaluate().single);

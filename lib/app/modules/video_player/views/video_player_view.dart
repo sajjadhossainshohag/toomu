@@ -246,9 +246,6 @@ class _FullControls extends GetView<VideoPlaybackController> {
   @override
   Widget build(BuildContext context) {
     const scrim = [Color(0xB3000000), Color(0x00000000)];
-    // The top bar's width: the player spans the screen (inside the safe
-    // area), less the bar's own padding.
-    final room = MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal - 12;
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -269,6 +266,7 @@ class _FullControls extends GetView<VideoPlaybackController> {
                       IconButton(
                         onPressed: controller.minimize,
                         tooltip: 'Minimize',
+                        constraints: const BoxConstraints.tightFor(width: 48, height: 48),
                         icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 30),
                       )
                     else
@@ -276,6 +274,8 @@ class _FullControls extends GetView<VideoPlaybackController> {
                         // Not Get.back: that closes at once, turning the
                         // screen upright during the close animation.
                         onPressed: controller.exit,
+                        tooltip: 'Back',
+                        constraints: const BoxConstraints.tightFor(width: 48, height: 48),
                         icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
                       ),
                     if (compact)
@@ -291,11 +291,7 @@ class _FullControls extends GetView<VideoPlaybackController> {
                           ),
                         ),
                       ),
-                    // On a narrow phone the buttons don't all fit (a long quality
-                    // like "1080p60" pushed Rotate off the screen): past the room
-                    // left by the back button (and a little of the title), they
-                    // shrink a little instead. Height stays the bar's own.
-                    _TopActions(maxWidth: math.max(0, room - 48 - (compact ? 0 : 96))),
+                    const _TopActions(),
                   ],
                 ),
               ),
@@ -372,6 +368,8 @@ class _FullControls extends GetView<VideoPlaybackController> {
                                   tooltip: 'Aspect: ${controller.fit.value.label}',
                                 ),
                               ),
+                              // Out of the top bar: where YouTube keeps its full-screen button.
+                              _IconAction(icon: Icons.screen_rotation_rounded, onTap: controller.rotate, tooltip: 'Rotate'),
                             ],
                           ),
                         ],
@@ -385,110 +383,43 @@ class _FullControls extends GetView<VideoPlaybackController> {
   }
 }
 
-/// The top bar's buttons. When they would have to shrink to fit (a narrow phone, a large font: Watch together and
-/// Play on TV made them shrink to under half their size on a 360 dp phone), the less used ones (background
-/// play, Watch together, Play on TV, audio, subtitles) move under More instead.
+/// The top bar's buttons: only the ones used every day, like YouTube's (subtitles when the video has some, Play on
+/// TV, ⋮). Quality, speed, audio, background play, picture-in-picture and Watch together are in the ⋮ sheet
+/// ([VideoPlaybackController.moreActions]).
 class _TopActions extends GetView<VideoPlaybackController> {
-  const _TopActions({required this.maxWidth});
-
-  final double maxWidth;
-
-  /// A top bar icon button's width ([_IconAction]).
-  static const _icon = 36.0;
-
-  /// Below this, the buttons fold under More.
-  static const _minScale = 0.85;
-
-  static double _textButton(String label, TextScaler scaler) {
-    final p = TextPainter(
-      text: TextSpan(text: label, style: _TextButton.style),
-      textDirection: TextDirection.ltr,
-      textScaler: scaler,
-      maxLines: 1,
-    )..layout();
-    final w = math.max(40.0, p.width + 12);
-    p.dispose();
-    return w;
-  }
+  const _TopActions();
 
   @override
-  Widget build(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(context);
-    return Obx(() {
-      final private = controller.isPrivate;
-      final item = controller.items.isEmpty ? null : controller.current;
-      final quality = item == null || item.qualities.isEmpty
-          ? null
-          : item.currentQuality?.shortLabel ?? item.quality ?? 'Quality';
-      final speed = controller.rate.value == 1 ? '1x' : '${controller.rate.value}x';
-      final pip = controller.pipSupported.value;
-      // The data saver's badge, the texts, and Rotate, which always stay.
-      var fixed = (DataSaverService.isActive ? 24 : 0) + _textButton(speed, scaler) + _icon;
-      if (quality != null) fixed += _textButton(quality, scaler);
-      final foldable = private ? 3 : 5; // background play, (Watch together, TV,) audio, subtitles
-      final room = maxWidth / _minScale;
-      final fold = fixed + (foldable + (pip ? 1 : 0)) * _icon > room;
-      // Still too wide with the More button: picture-in-picture goes under More too.
-      final foldPip = pip && fold && fixed + 2 * _icon > room;
-      return ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerRight,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const DataSaverBadge(),
-              // YouTube streams: quality menu.
-              if (quality != null) _TextButton(label: quality, onTap: controller.pickQuality),
-              _TextButton(label: speed, onTap: controller.pickSpeed),
-              if (!fold) ...<Widget>[
-                _IconAction(
-                  icon: controller.backgroundPlay.value ? Icons.headphones_rounded : Icons.headset_off_rounded,
-                  onTap: controller.toggleBackgroundPlay,
-                  tooltip: 'Background play',
-                  active: controller.backgroundPlay.value,
-                ),
-              ],
-              if (pip && !foldPip)
-                _IconAction(
-                  icon: Icons.picture_in_picture_alt_rounded,
-                  onTap: controller.enterPip,
-                  tooltip: 'Picture-in-picture',
-                ),
-              if (!fold) ...<Widget>[
-                if (!private)
-                  _IconAction(
-                    icon: Icons.groups_rounded,
-                    onTap: controller.watchTogether,
-                    tooltip: 'Watch together',
-                    active: WatchTogetherService.to.role.value != TogetherRole.none,
-                  ),
-                if (!private)
-                  _IconAction(
-                    icon: Icons.tv_rounded,
-                    onTap: controller.playOnTv,
-                    tooltip: 'Play on TV',
-                    active: TvLinkService.to.active,
-                  ),
-                _IconAction(icon: Icons.audiotrack_rounded, onTap: controller.pickAudioTrack, tooltip: 'Audio'),
-                _IconAction(icon: Icons.subtitles_rounded, onTap: controller.pickSubtitle, tooltip: 'Subtitles'),
-              ] else
-                _IconAction(
-                  icon: Icons.more_vert_rounded,
-                  onTap: () => controller.moreActions(pip: foldPip),
-                  tooltip: 'More',
-                  // A room or a TV is on: shown on More, as it would be on its own button.
-                  active: !private &&
-                      (WatchTogetherService.to.role.value != TogetherRole.none || TvLinkService.to.active),
-                ),
-              _IconAction(icon: Icons.screen_rotation_rounded, onTap: controller.rotate, tooltip: 'Rotate'),
-            ],
+  Widget build(BuildContext context) => Obx(() {
+    final private = controller.isPrivate;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        const DataSaverBadge(),
+        if (controller.hasSubtitles)
+          _IconAction(
+            icon: controller.subtitlesOn ? Icons.closed_caption_rounded : Icons.closed_caption_off_outlined,
+            onTap: controller.pickSubtitle,
+            tooltip: 'Subtitles',
+            active: controller.subtitlesOn,
           ),
+        if (!private)
+          _IconAction(
+            icon: Icons.cast_rounded,
+            onTap: controller.playOnTv,
+            tooltip: 'Play on TV',
+            active: TvLinkService.to.active,
+          ),
+        _IconAction(
+          icon: Icons.more_vert_rounded,
+          onTap: controller.moreActions,
+          tooltip: 'More',
+          // A room is on: shown on ⋮, where Watch together is.
+          active: !private && WatchTogetherService.to.role.value != TogetherRole.none,
         ),
-      );
-    });
-  }
+      ],
+    );
+  });
 }
 
 /// The seek bar and the times beside it. Only its moving parts follow the position, each in its own layer: the
@@ -1215,36 +1146,13 @@ class _IconAction extends StatelessWidget {
   final bool active;
 
   @override
-  // Compact (36 dp) so the top bar's seven actions + title fit a portrait
-  // phone without overflowing.
+  // 48 dp: a full tap target (the top bar has room since the rest moved under ⋮).
   Widget build(BuildContext context) => IconButton(
     onPressed: onTap,
     tooltip: tooltip,
-    visualDensity: VisualDensity.compact,
     padding: EdgeInsets.zero,
-    constraints: const BoxConstraints.tightFor(width: 36, height: 40),
+    constraints: const BoxConstraints.tightFor(width: 48, height: 48),
     iconSize: 22,
     icon: Icon(icon, color: active ? BrandColors.of(context).accent : Colors.white),
   );
-}
-
-class _TextButton extends StatelessWidget {
-  const _TextButton({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => TextButton(
-    onPressed: onTap,
-    // TextButton's default 64 dp minimum width is too wide for the bar.
-    style: TextButton.styleFrom(
-      minimumSize: const Size(40, 40),
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    ),
-    child: Text(label, style: style),
-  );
-
-  static const style = TextStyle(color: Colors.white, fontWeight: FontWeight.w800);
 }

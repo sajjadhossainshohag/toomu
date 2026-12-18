@@ -208,11 +208,15 @@ void main() {
       ..controlsVisible.value = true;
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.text('1080p'), findsOneWidget);
-    final rotate = tester.getRect(find.byTooltip('Rotate'));
-    expect(rotate.right, lessThanOrEqualTo(337));
-    expect(rotate.top, lessThan(90), reason: 'at the top of the video, not over the play button');
-    expect(rotate.top, closeTo(tester.getRect(find.byTooltip('Minimize')).top, 12), reason: 'in line with the chevron');
+    final more = tester.getRect(find.byTooltip('More'));
+    expect(more.right, lessThanOrEqualTo(337));
+    expect(more.top, lessThan(90), reason: 'at the top of the video, not over the play button');
+    expect(more.top, closeTo(tester.getRect(find.byTooltip('Minimize')).top, 12), reason: 'in line with the chevron');
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('1080p'), findsOneWidget, reason: 'the quality in the ⋮ sheet says 1080p, not 1080p60');
+    Get.back<void>();
+    await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 10)); // the controls hide by themselves
   });
 
