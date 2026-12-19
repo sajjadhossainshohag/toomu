@@ -16,6 +16,7 @@ class VideoCard extends StatelessWidget {
     this.onMore,
     this.onPressStart,
     this.onPressCancel,
+    this.preview,
     super.key,
   });
 
@@ -31,103 +32,90 @@ class VideoCard extends StatelessWidget {
   final VoidCallback? onPressStart;
   final VoidCallback? onPressCancel;
 
+  /// Over the picture (under the duration): the feed's playing preview, when this card has it.
+  final Widget? preview;
+
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final bool dark = context.isDark;
-    final Color ink = ColorConstants.textOn(dark);
+    final Color ink = ColorConstants.textOn(context.isDark);
 
-    final card = GestureDetector(
+    // Like YouTube's feed: the picture edge to edge, then the title, "channel • views • age" and ⋮ under it.
+    final card = InkWell(
       onTap: onTap,
-      child: Container(
-        decoration: BoxDecoration(
-          color: ColorConstants.groupOn(dark),
-          borderRadius: BorderRadius.circular(16 * scale),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            AspectRatio(
-              aspectRatio: 16 / 9,
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  // The 1280 px picture, decoded at the card's width up to 1088 px (~4.7 MB at most; 720 px
-                  // looked soft across a 1080 px screen).
-                  YtThumbnail(videoId: video.id.value, placeholderSize: 375, maxDecodeWidth: 1088),
-                  if (video.duration != null)
-                    Positioned(
-                      right: 10 * scale,
-                      bottom: 10 * scale,
-                      child: Container(
-                        padding: EdgeInsets.symmetric(horizontal: 8 * scale, vertical: 3 * scale),
-                        decoration: BoxDecoration(
-                          color: ColorConstants.black.withValues(alpha: 0.7),
-                          borderRadius: BorderRadius.circular(8 * scale),
-                        ),
-                        child: Text(
-                          Formatters.duration(video.duration),
-                          style: TextStyle(
-                            fontSize: 11 * scale,
-                            fontWeight: FontWeight.w700,
-                            color: ColorConstants.white,
-                          ),
-                        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                // The 1280 px picture, decoded at the card's width up to 1088 px (~4.7 MB at most; 720 px
+                // looked soft across a 1080 px screen).
+                YtThumbnail(videoId: video.id.value, placeholderSize: 375, maxDecodeWidth: 1088),
+                ?preview,
+                if (video.duration != null)
+                  Positioned(
+                    right: 8 * scale,
+                    bottom: 8 * scale,
+                    child: Container(
+                      padding: EdgeInsets.symmetric(horizontal: 5 * scale, vertical: 2 * scale),
+                      decoration: BoxDecoration(
+                        color: ColorConstants.black.withValues(alpha: 0.75),
+                        borderRadius: BorderRadius.circular(4 * scale),
+                      ),
+                      child: Text(
+                        Formatters.duration(video.duration),
+                        style: TextStyle(fontSize: 12 * scale, fontWeight: FontWeight.w600, color: ColorConstants.white),
                       ),
                     ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(14 * scale, 12 * scale, 10 * scale, 12 * scale),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          video.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14 * scale,
-                            height: 1.3,
-                            fontWeight: FontWeight.w700,
-                            color: ink,
-                          ),
-                        ),
-                        SizedBox(height: 4 * scale),
-                        Text(
-                          [
-                            video.author,
-                            if (video.engagement.viewCount > 0)
-                              '${Formatters.compact(video.engagement.viewCount)} views',
-                            if (video.uploadDateRaw != null) video.uploadDateRaw!,
-                          ].join(' • '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12 * scale,
-                            fontWeight: FontWeight.w500,
-                            color: ink.withValues(alpha: 0.6),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
-                  if (onMore != null)
-                    IconButton(
-                      tooltip: 'More',
-                      onPressed: onMore,
-                      icon: Icon(Icons.more_vert_rounded, color: ink.withValues(alpha: 0.7)),
-                    ),
-                ],
-              ),
+              ],
             ),
-          ],
-        ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(16 * scale, 10 * scale, 0, 14 * scale),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        video.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 15 * scale, height: 1.3, fontWeight: FontWeight.w600, color: ink),
+                      ),
+                      SizedBox(height: 4 * scale),
+                      Text(
+                        [
+                          video.author,
+                          if (video.engagement.viewCount > 0) '${Formatters.compact(video.engagement.viewCount)} views',
+                          if (video.uploadDateRaw != null) video.uploadDateRaw!,
+                        ].join(' • '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5 * scale, color: ink.withValues(alpha: 0.6)),
+                      ),
+                    ],
+                  ),
+                ),
+                if (onMore != null)
+                  IconButton(
+                    tooltip: 'More',
+                    onPressed: onMore,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.more_vert_rounded, size: 20 * scale, color: ink.withValues(alpha: 0.8)),
+                  )
+                else
+                  SizedBox(width: 16 * scale),
+              ],
+            ),
+          ),
+        ],
       ),
     );
     return onPressStart == null ? card : PressStart(onStart: onPressStart!, onCancel: onPressCancel, child: card);

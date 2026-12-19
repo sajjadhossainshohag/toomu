@@ -11,7 +11,6 @@ import '../../../../core/theme/design_metrics.dart';
 import '../../../../routes/app_pages.dart';
 import '../../../../services/download_service.dart';
 import '../../../../services/remote_config_service.dart';
-import '../../../../widgets/segmented_tabs.dart';
 import '../../../downloads/controllers/downloads_controller.dart';
 import '../../../home/controllers/home_controller.dart';
 import '../../../home/home_tabs.dart';
@@ -314,31 +313,77 @@ class FeedChipsHeader extends SliverPersistentHeaderDelegate {
   final double scale;
 
   @override
-  double get minExtent => 56 * scale;
+  double get minExtent => 52 * scale;
 
   @override
-  double get maxExtent => 56 * scale;
+  double get maxExtent => 52 * scale;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
     final yt = Get.find<YoutubeController>();
     return ColoredBox(
       color: ColorConstants.pageOn(context.isDark),
-      child: Center(
-        child: Obx(
-          () => SegmentedTabs(
-            labels: yt.categories.map((c) => c.label).toList(),
-            selected: yt.feedIndex.value,
-            onSelect: yt.selectCategory,
-            scrollable: true,
-          ),
-        ),
-      ),
+      child: Obx(() {
+        final labels = yt.categories.map((c) => c.label).toList();
+        final picked = yt.feedIndex.value;
+        return ListView.builder(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: 12 * scale, vertical: 8 * scale),
+          itemCount: labels.length,
+          itemBuilder: (_, i) => FeedChip(label: labels[i], selected: i == picked, onTap: () => yt.selectCategory(i)),
+        );
+      }),
     );
   }
 
   @override
   bool shouldRebuild(FeedChipsHeader old) => old.scale != scale;
+}
+
+/// YouTube's category chip: plain text, the picked one on a soft rounded pill.
+class FeedChip extends StatelessWidget {
+  const FeedChip({required this.label, required this.selected, required this.onTap, super.key});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final double scale = context.scale;
+    final bool dark = context.isDark;
+    final Color ink = ColorConstants.textOn(dark);
+    final radius = BorderRadius.circular(20 * scale);
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? ink.withValues(alpha: dark ? 0.14 : 0.08) : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: selected ? BorderSide(color: ink.withValues(alpha: 0.12)) : BorderSide.none,
+        ),
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12 * scale),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 15 * scale,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: selected ? ink : ink.withValues(alpha: 0.85),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Placeholder card while the feed loads.

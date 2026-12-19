@@ -104,6 +104,11 @@ class YoutubeController extends GetxController {
   // ---- Search mode (user typed a query) ---------------------------------
   final searching = false.obs;
   final searchFocused = false.obs;
+
+  /// The search bar is open (the search button was tapped, or results are shown), like YouTube's top row.
+  final searchOpen = false.obs;
+
+  void openSearch() => searchOpen.value = true;
   final searchQuery = ''.obs;
   final results = <Video>[].obs;
   final loading = false.obs;
@@ -720,6 +725,7 @@ class YoutubeController extends GetxController {
   }
 
   void closeSearch() {
+    searchOpen.value = false;
     searchText.clear();
     FocusManager.instance.primaryFocus?.unfocus();
     clearResults();

@@ -17,6 +17,8 @@ import 'package:toomu/app/services/youtube_account_service.dart';
 import 'package:toomu/app/routes/app_pages.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import 'package:toomu/app/widgets/yt_thumbnail.dart';
+
 import 'support/temp_storage.dart';
 
 class _Channels implements ChannelSource {
@@ -112,7 +114,6 @@ void main() {
       (tester) async {
     await open(tester);
     expect(find.text('Paste link'), findsNothing, reason: 'paste is a button in the search box now');
-    expect(find.byTooltip('Paste link'), findsOneWidget);
     for (final gone in ['Recent downloads', 'Recent searches', 'Sites', 'Browser', 'Play offline']) {
       expect(find.text(gone), findsNothing, reason: '"$gone" left Home');
     }
@@ -121,14 +122,44 @@ void main() {
     await settle(tester);
   });
 
+  testWidgets("the tab's top is like YouTube's: logo and a search button, the bar opens from it with paste", (
+    tester,
+  ) async {
+    final yt = await open(tester);
+    expect(find.byType(TextField), findsNothing, reason: 'no search box until asked, like YouTube');
+    expect(find.byTooltip('Search'), findsOneWidget);
+    expect(tester.getRect(find.byTooltip('Search')).top, lessThan(60), reason: 'in the top row');
+
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pump();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byTooltip('Paste link'), findsOneWidget, reason: 'links can still be pasted');
+    expect(find.text('Search YouTube or paste a link'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Close search'));
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
+    expect(yt.searching.value, isFalse);
+    await settle(tester);
+  });
+
+  testWidgets('feed videos are full width like YouTube: the picture runs edge to edge', (tester) async {
+    await open(tester);
+    final picture = tester.getRect(find.byType(YtThumbnail).first);
+    expect(picture.left, 0);
+    expect(picture.width, 390);
+    await settle(tester);
+  });
+
   testWidgets('recent searches show while the search box is focused and empty; tapping one searches it',
       (tester) async {
     final yt = await open(tester);
     expect(find.text('lofi beats'), findsNothing);
 
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.byTooltip('Search'));
     await tester.pump();
-    expect(find.text('lofi beats'), findsOneWidget);
+    await tester.pump(); // autofocus lands after the bar's first frame
+    expect(find.text('lofi beats'), findsOneWidget, reason: 'the search bar opens focused');
 
     await tester.tap(find.text('lofi beats'));
     await tester.pump();
@@ -140,7 +171,8 @@ void main() {
   testWidgets('typing suggests like YouTube: matching recent searches, YouTube\'s searches, then a few videos',
       (tester) async {
     final yt = await open(tester);
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pump();
     await tester.enterText(find.byType(TextField), 'lofi');
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('lofi live', findRichText: true), findsOneWidget);
@@ -168,7 +200,8 @@ void main() {
 
   testWidgets('a pasted link gets no suggestions', (tester) async {
     final yt = await open(tester);
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pump();
     await tester.enterText(find.byType(TextField), 'https://youtu.be/aaaaaaaaaaa');
     await tester.pump(const Duration(seconds: 1));
     expect(yt.suggestions, isEmpty);

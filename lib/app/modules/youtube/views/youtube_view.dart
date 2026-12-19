@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 
@@ -10,7 +11,6 @@ import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../routes/app_pages.dart';
 import '../../../widgets/swipe_tab_view.dart';
-import '../../../widgets/app_header.dart';
 import '../../../widgets/app_search_field.dart';
 import '../../../widgets/empty_state.dart';
 import '../../../widgets/round_icon_button.dart';
@@ -29,27 +29,7 @@ class YoutubeView extends GetView<YoutubeController> {
   Widget build(BuildContext context) {
     return Column(
       children: <Widget>[
-        AppHeader(
-          title: 'YouTube',
-          actions: <Widget>[
-            HeaderAction(icon: Icons.video_library_outlined, tooltip: 'Library', onTap: () => Get.toNamed(Routes.library)),
-          ],
-          bottom: AppSearchField(
-            hint: 'Search YouTube or paste a link',
-            controller: controller.searchText,
-            onSubmitted: controller.submit,
-            onChanged: (v) {
-              if (v.isEmpty) controller.clearResults();
-              controller.typed(v);
-            },
-            onFocusChange: (f) => controller.searchFocused.value = f,
-            trailing: IconButton(
-              tooltip: 'Paste link',
-              onPressed: controller.pasteFromClipboard,
-              icon: Icon(Iconsax.clipboard_import_copy, color: BrandColors.of(context).primary),
-            ),
-          ),
-        ),
+        const _TopBar(),
         Expanded(
           child: TopFade(
             child: Stack(
@@ -86,6 +66,114 @@ class YoutubeView extends GetView<YoutubeController> {
                 ),
               ],
             ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// YouTube's top row: its logo, then search and library; search swaps the row for the search bar (with a paste
+/// button: links can be pasted there too), back closes it.
+class _TopBar extends GetView<YoutubeController> {
+  const _TopBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final double scale = context.scale;
+    final bool dark = context.isDark;
+    final Color ink = ColorConstants.textOn(dark);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      child: ColoredBox(
+        color: ColorConstants.pageOn(dark),
+        child: SafeArea(
+          bottom: false,
+          child: SizedBox(
+            height: 56 * scale,
+            child: Obx(() {
+              if (controller.searchOpen.value || controller.searching.value) {
+                return Row(
+                  children: <Widget>[
+                    IconButton(
+                      tooltip: 'Close search',
+                      onPressed: controller.closeSearch,
+                      icon: Icon(Icons.arrow_back_rounded, color: ink),
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(right: 12 * scale),
+                        child: AppSearchField(
+                          hint: 'Search YouTube or paste a link',
+                          controller: controller.searchText,
+                          autofocus: !controller.searching.value,
+                          onSubmitted: controller.submit,
+                          onChanged: (v) {
+                            if (v.isEmpty) controller.clearResults();
+                            controller.typed(v);
+                          },
+                          onFocusChange: (f) => controller.searchFocused.value = f,
+                          trailing: IconButton(
+                            tooltip: 'Paste link',
+                            onPressed: controller.pasteFromClipboard,
+                            icon: Icon(Iconsax.clipboard_import_copy, color: BrandColors.of(context).primary),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                children: <Widget>[
+                  SizedBox(width: 16 * scale),
+                  const _Logo(),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: 'Search',
+                    onPressed: controller.openSearch,
+                    icon: Icon(Icons.search_rounded, color: ink, size: 27 * scale),
+                  ),
+                  IconButton(
+                    tooltip: 'Library',
+                    onPressed: () => Get.toNamed<void>(Routes.library),
+                    icon: Icon(Icons.video_library_outlined, color: ink, size: 25 * scale),
+                  ),
+                  SizedBox(width: 4 * scale),
+                ],
+              );
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A play button in a red rounded box and "YouTube", the way its app shows its name.
+class _Logo extends StatelessWidget {
+  const _Logo();
+
+  @override
+  Widget build(BuildContext context) {
+    final double scale = context.scale;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 30 * scale,
+          height: 21 * scale,
+          decoration: BoxDecoration(color: const Color(0xFFFF0033), borderRadius: BorderRadius.circular(6 * scale)),
+          child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 18 * scale),
+        ),
+        SizedBox(width: 4 * scale),
+        Text(
+          'YouTube',
+          style: TextStyle(
+            fontSize: 20 * scale,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.8,
+            color: ColorConstants.textOn(context.isDark),
           ),
         ),
       ],
@@ -161,13 +249,18 @@ class _HomeFeed extends GetView<YoutubeController> {
                 final shorts = controller.shorts.toList();
                 final shelf = shorts.isNotEmpty && items.isNotEmpty ? 1 : 0;
                 return SliverPadding(
-                  padding: EdgeInsets.fromLTRB(16 * scale, 4 * scale, 16 * scale, 24 * scale),
+                  // Full width, like YouTube's feed: the pictures run edge to edge.
+                  padding: EdgeInsets.fromLTRB(0, 4 * scale, 0, 24 * scale),
                   sliver: SliverList.separated(
                     itemCount: items.length + shelf + (controller.feedLoadingMore.value ? 1 : 0),
                     separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
                     itemBuilder: (_, i) {
                       if (shelf == 1 && i == 1) {
-                        return ShortsShelf(shorts: shorts, onTap: (j) => controller.openShorts(shorts, j));
+                        // The shelf lays itself out inside the page gutter and runs past it.
+                        return Padding(
+                          padding: EdgeInsets.symmetric(horizontal: DesignMetrics.gutter * scale),
+                          child: ShortsShelf(shorts: shorts, onTap: (j) => controller.openShorts(shorts, j)),
+                        );
                       }
                       final at = i > 1 ? i - shelf : i;
                       if (at >= items.length) {
@@ -274,7 +367,7 @@ class _SearchResults extends GetView<YoutubeController> {
                 return false;
               },
               child: ListView.separated(
-                padding: EdgeInsets.fromLTRB(16 * scale, 12 * scale, 16 * scale, 24 * scale),
+                padding: EdgeInsets.fromLTRB(0, 12 * scale, 0, 24 * scale),
                 itemCount: controller.results.length + (controller.loadingMore.value ? 1 : 0),
                 separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
                 itemBuilder: (_, i) {
