@@ -154,7 +154,10 @@ void main() {
       expect(find.byTooltip(t), findsNothing, reason: '$t is in the ⋮ sheet now');
     }
     expect(find.byTooltip('Subtitles'), findsNothing, reason: 'no CC button for a video without subtitles');
-    expect(find.text('1080p'), findsNothing, reason: 'quality is in the sheet');
+    // Quality stays on top, as a "1080p" button beside CC, like the old player.
+    expect(find.byTooltip('Quality'), findsOneWidget, reason: 'the quality is in the top bar');
+    expect(find.descendant(of: find.byTooltip('Quality'), matching: find.text('1080p')), findsOneWidget);
+    expect(tester.getRect(find.byTooltip('Quality')).top, lessThan(80), reason: 'at the top');
     expect(find.text('1.75x'), findsNothing, reason: 'speed is in the sheet');
     // Rotate is still on the video, in the bottom row beside the aspect button.
     expect(tester.getRect(find.byTooltip('Rotate')).top, greaterThan(320));
@@ -178,7 +181,9 @@ void main() {
     }
     final tops = [for (final r in rows) tester.getTopLeft(find.text(r)).dy];
     expect(tops, orderedEquals([...tops]..sort()), reason: 'most used first, in this order');
-    expect(find.text('1080p'), findsOneWidget, reason: 'the quality row shows the current one');
+    final inSheet = find.byType(PlayerMenuSheet);
+    expect(find.descendant(of: inSheet, matching: find.text('1080p')), findsOneWidget,
+        reason: 'the quality row shows the current one');
     expect(find.text('1.75x'), findsOneWidget);
     expect(find.text('Off'), findsWidgets, reason: 'subtitles and audio only are off');
     expect(find.text('Play on TV'), findsNothing, reason: 'it has its own button');
@@ -197,7 +202,7 @@ void main() {
       expect(sheet.right - a.right, lessThan(40), reason: 'at the right edge');
     }
     for (final v in ['1080p', '1.75x']) {
-      final r = tester.getRect(find.text(v));
+      final r = tester.getRect(find.descendant(of: find.byType(PlayerMenuSheet), matching: find.text(v)));
       expect(arrows.first.left - r.right, lessThan(16), reason: '$v sits just before its arrow');
     }
   });

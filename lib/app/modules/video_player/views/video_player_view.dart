@@ -383,8 +383,8 @@ class _FullControls extends GetView<VideoPlaybackController> {
   }
 }
 
-/// The top bar's buttons: only the ones used every day, like YouTube's (subtitles when the video has some, Play on
-/// TV, ⋮). Quality, speed, audio, background play, picture-in-picture and Watch together are in the ⋮ sheet
+/// The top bar's buttons: only the ones used every day (the quality when there are some to pick, subtitles when
+/// the video has some, Play on TV, ⋮). Speed, audio, background play, picture-in-picture and Watch together are in the ⋮ sheet
 /// ([VideoPlaybackController.moreActions]).
 class _TopActions extends GetView<VideoPlaybackController> {
   const _TopActions();
@@ -392,10 +392,12 @@ class _TopActions extends GetView<VideoPlaybackController> {
   @override
   Widget build(BuildContext context) => Obx(() {
     final private = controller.isPrivate;
+    final quality = controller.qualityLabel;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         const DataSaverBadge(),
+        if (quality != null) _QualityButton(label: quality, onTap: controller.pickQuality),
         if (controller.hasSubtitles)
           _IconAction(
             icon: controller.subtitlesOn ? Icons.closed_caption_rounded : Icons.closed_caption_off_outlined,
@@ -1128,6 +1130,44 @@ class _CircleButton extends StatelessWidget {
                     child: const CircularProgressIndicator(color: Colors.white, strokeWidth: 3),
                   )
                 : Icon(icon, color: Colors.white, size: size * 0.55),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// The top bar's quality: the playing one ("1080p") as a small outlined label, a tap opens the picker.
+class _QualityButton extends StatelessWidget {
+  const _QualityButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: 'Quality',
+    child: InkResponse(
+      onTap: onTap,
+      radius: 28,
+      child: SizedBox(
+        height: 48,
+        child: Center(
+          widthFactor: 1,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.white70, width: 1.2),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              // A small label in a full bar: larger text would push ⋮ off a narrow phone.
+              textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700, height: 1.2),
+            ),
           ),
         ),
       ),

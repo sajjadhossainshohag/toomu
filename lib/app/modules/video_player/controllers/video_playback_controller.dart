@@ -1078,13 +1078,18 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     return t != null && _real(t.id);
   }
 
+  /// The playing quality as the top bar and the ⋮ sheet name it ("1080p", "Auto"); null for a file without
+  /// qualities to pick.
+  String? get qualityLabel {
+    final item = items.isEmpty ? null : current;
+    if (item == null || item.qualities.isEmpty) return null;
+    return item.currentQuality?.shortLabel ?? item.quality ?? 'Auto';
+  }
+
   /// The ⋮ sheet's rows, most used first: Quality, Playback speed and Subtitles on top, the rest below a divider; a row is left out where its button used to be (private folder,
   /// no picture-in-picture, one audio track, a file without qualities).
   List<PlayerMenuEntry> get menuEntries {
-    final item = items.isEmpty ? null : current;
-    final quality = item == null || item.qualities.isEmpty
-        ? null
-        : item.currentQuality?.shortLabel ?? item.quality ?? 'Auto';
+    final quality = qualityLabel;
     final r = rate.value;
     final sub = subtitleTrack.value;
     final audio = audioTrack.value;
