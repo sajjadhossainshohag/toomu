@@ -63,9 +63,6 @@ abstract class AppConstants {
   static const kDecoderCrashedOn = 'video_decoder_crashed_on';
   static const kDecoderSwitch = 'video_decoder_switch';
   static const kDecoderRetried = 'video_decoder_retried';
-  /// Settings → Diagnostics → "Zero-copy video (test)", and the system build on which it crashed.
-  static const kZeroCopyTrial = 'video_zero_copy_trial';
-  static const kZeroCopyCrashedOn = 'video_zero_copy_crashed_on';
   static const kCaptureMedia = 'browser_capture_media';
   static const kClipboardLinks = 'clipboard_links';
   static const kUsagePingDay = 'usage_ping_day';

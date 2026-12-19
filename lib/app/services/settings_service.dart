@@ -73,30 +73,6 @@ class SettingsService extends GetxService {
     debugPrint('[Video] hardware decoding tried again: the earlier crash came before the open-files fix');
   }
 
-  /// Settings → Diagnostics → "Zero-copy video (test)" (Android, off by default): YouTube videos are drawn by
-  /// the phone's decoder straight into the video surface (mpv's `vo=mediacodec_embed`, `hwdec=mediacodec`)
-  /// instead of copied out and drawn again by mpv (`mediacodec-copy`), as YouTube's own player does: less memory
-  /// traffic and GPU work per frame. See [zeroCopyAllowed].
-  final zeroCopyTrial = false.obs;
-
-  void setZeroCopyTrial(bool on) {
-    zeroCopyTrial.value = on;
-    _storage.write(AppConstants.kZeroCopyTrial, on);
-  }
-
-  /// The system build on which a zero-copy video crashed the app (back to the copy, never to the CPU, for it).
-  String? _zeroCopyCrashedOn;
-
-  bool get zeroCopyCrashed => _zeroCopyCrashedOn != null && _zeroCopyCrashedOn == DeviceProfile.systemBuild;
-
-  /// Zero-copy may be tried: the person turned it on, the phone's decoder never crashed the app on this system
-  /// build (no switch to the CPU on record), and no zero-copy video crashed on it.
-  bool get zeroCopyAllowed => zeroCopyTrial.value && hardwareDecoding && decoderSwitch == null && !zeroCopyCrashed;
-
-  void noteZeroCopyCrash() {
-    _zeroCopyCrashedOn = DeviceProfile.systemBuild;
-    _storage.write(AppConstants.kZeroCopyCrashedOn, _zeroCopyCrashedOn);
-  }
 
   /// Smart data saver (DataSaverService): Auto (on while the network is metered), Always or Off.
   final dataSaverMode = DataSaverMode.auto.obs;
@@ -138,8 +114,6 @@ class SettingsService extends GetxService {
       _storage.remove(AppConstants.kVideoHardwareDecoding);
     }
     _retryOldDecoderSwitch();
-    zeroCopyTrial.value = _storage.read<bool>(AppConstants.kZeroCopyTrial) ?? false;
-    _zeroCopyCrashedOn = _storage.read<String>(AppConstants.kZeroCopyCrashedOn);
     dataSaverMode.value = DataSaverMode.parse(_storage.read<String>(AppConstants.kDataSaverMode));
     captureMedia.value = _storage.read<bool>(AppConstants.kCaptureMedia) ?? true;
     clipboardLinks.value = _storage.read<bool>(AppConstants.kClipboardLinks) ?? true;

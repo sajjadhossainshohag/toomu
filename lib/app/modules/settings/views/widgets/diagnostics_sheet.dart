@@ -6,10 +6,7 @@ import 'package:get/get.dart';
 
 import '../../../../core/theme/color_constants.dart';
 import '../../../../core/theme/design_metrics.dart';
-import '../../../../core/utils/host_os.dart';
 import '../../../../services/diagnostics_service.dart';
-import '../../../../services/settings_service.dart';
-import '../../../../widgets/app_switch.dart';
 import '../../../../services/ytdlp_service.dart';
 import '../../../../widgets/gradient_pill.dart';
 import '../../../../widgets/option_sheet.dart';
@@ -43,10 +40,6 @@ class DiagnosticsSheet extends StatelessWidget {
                   ),
                 )),
             SizedBox(height: 10 * scale),
-            if (HostOs.isAndroid && Get.isRegistered<SettingsService>()) ...[
-              const ZeroCopySwitch(),
-              SizedBox(height: 10 * scale),
-            ],
             Flexible(
               child: Container(
                 decoration: BoxDecoration(
@@ -119,49 +112,3 @@ class DiagnosticsSheet extends StatelessWidget {
   }
 }
 
-/// "Zero-copy video (test)": YouTube videos drawn by the phone's decoder straight into the picture (see
-/// ZeroCopy), off by default. Shown off and greyed out once it crashed on this Android version or the phone's
-/// decoder ever did.
-class ZeroCopySwitch extends StatelessWidget {
-  const ZeroCopySwitch({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final double scale = context.scale;
-    final bool dark = context.isDark;
-    final settings = SettingsService.to;
-    return Obx(() {
-      final on = settings.zeroCopyTrial.value;
-      final blocked = settings.zeroCopyCrashed || !settings.hardwareDecoding || settings.decoderSwitch != null;
-      final detail = blocked
-          ? (settings.zeroCopyCrashed
-              ? 'It crashed on this Android version: videos use copy mode here'
-              : "This phone's video decoder crashed before: not tried on this Android version")
-          : 'Less battery for YouTube videos; the next video you open uses it';
-      return InkWell(
-        borderRadius: BorderRadius.circular(12 * scale),
-        onTap: blocked ? null : () => settings.setZeroCopyTrial(!on),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: 4 * scale),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text('Zero-copy video (test)', style: TextStyle(fontSize: 14 * scale, fontWeight: FontWeight.w600)),
-                    Text(
-                      detail,
-                      style: TextStyle(fontSize: 12 * scale, color: ColorConstants.textOn(dark).withValues(alpha: 0.6)),
-                    ),
-                  ],
-                ),
-              ),
-              AppSwitch(on: on && !blocked, enabled: !blocked),
-            ],
-          ),
-        ),
-      );
-    });
-  }
-}

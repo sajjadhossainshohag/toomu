@@ -52,12 +52,9 @@ class AndroidVideoController extends PlatformVideoController {
       final height = rect.value?.height.toInt() ?? 1;
       final androidSurfaceSizeValue = [width, height].join('x');
       final widValue = wid.value?.toString() ?? '0';
-      // Toomu patch: the output chosen per video ([setOutput]) wins over the configuration's.
-      final vo = _vo ?? configuration.vo!;
       // When --wid is 0, vo=null is required to avoid SIGSEGV.
-      final voValue = widValue == '0' ? 'null' : vo;
-      // Toomu patch: a video the app turned off (audio only, background play) stays off.
-      final vidValue = widValue == '0' || videoOff ? 'no' : 'auto';
+      final voValue = widValue == '0' ? 'null' : configuration.vo!;
+      final vidValue = widValue == '0' ? 'no' : 'auto';
       // It is important to re-initialize --vo after --android-surface-size.
       await setProperty('vo', 'null');
       await setProperties(
@@ -68,7 +65,7 @@ class AndroidVideoController extends PlatformVideoController {
           'vo': voValue,
           // It is important to re-initialize --vid in-case of --vo=mediacodec_embed.
           // Not doing so causes error "Could not open codec." & video never gets rendered.
-          if (vo == 'mediacodec_embed') 'vid': vidValue,
+          if (configuration.vo == 'mediacodec_embed') 'vid': vidValue,
         },
       );
       // Instead of seeking to the start (Duration.zero), seek to the current playback position
@@ -76,24 +73,6 @@ class AndroidVideoController extends PlatformVideoController {
       final currentPosition = player.state.position;
       await player.seek(currentPosition);
     });
-  }
-
-  /// Toomu patch: mpv's video output for the files opened from now on, instead of [configuration]'s `vo` (null:
-  /// the configuration's). 'mediacodec_embed' has Android's decoder draw straight into the video surface (no copy,
-  /// no GPU pass of mpv's); 'gpu' draws through mpv's renderer.
-  String? _vo;
-
-  /// The output in use: [setOutput]'s, else the configuration's.
-  @override
-  String get output => _vo ?? configuration.vo!;
-
-  /// Toomu patch: switches mpv's video output (re-applied on the current surface as for a new one). Call it with
-  /// no file open (or right before opening one): the decoder of a playing file is not moved over.
-  @override
-  Future<void> setOutput(String vo) async {
-    if (vo == output) return;
-    _vo = vo;
-    await widListener();
   }
 
   /// [StreamSubscription] for listening to video [Rect].

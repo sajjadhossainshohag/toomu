@@ -59,34 +59,23 @@ class DiagnosticsService extends GetxService {
   /// stops, pauses, turns its picture off or ends: a run that died with it still set died during such playback.
   static const hardwareVideoKey = 'diagnostics_hw_video';
 
-  /// Set beside [hardwareVideoKey] while the playing video is drawn zero-copy (`vo=mediacodec_embed`): a crash
-  /// then turns zero-copy off for that system build, not hardware decoding.
-  static const hardwareVideoModeKey = 'diagnostics_hw_video_mode';
-  static const zeroCopyMode = 'zero-copy';
-
-  /// Called by the video session whenever hardware-decoded playback starts or stops ([zeroCopy]: drawn straight
-  /// into the video surface); writes only on a change.
-  static void hardwareVideo(bool on, {bool zeroCopy = false}) {
+  /// Called by the video session whenever hardware-decoded playback starts or stops; writes only on a change.
+  static void hardwareVideo(bool on) {
     if (!Get.isRegistered<StorageService>(tag: StorageService.logsBox)) return;
     final box = StorageService.logs;
     final since = box.read<int>(hardwareVideoKey);
-    final mode = box.read<String>(hardwareVideoModeKey);
     if (on && since == null) {
       box.write(hardwareVideoKey, DateTime.now().millisecondsSinceEpoch);
     } else if (!on && since != null) {
       box.remove(hardwareVideoKey);
     }
-    final wantMode = on && zeroCopy ? zeroCopyMode : null;
-    if (wantMode != mode) wantMode == null ? box.remove(hardwareVideoModeKey) : box.write(hardwareVideoModeKey, wantMode);
   }
 
-  /// What an exit is put down to: a zero-copy video ([zeroCopy] marker set since [videoSince]): any native crash or
-  /// abort meanwhile, the decoder's own included, turns zero-copy off on that build (back to the copy, which ran
-  /// fine); otherwise the decoder rules below ([decoderCrash], [crashDuringVideo]).
+  /// What an exit is put down to: the decoder ([decoderCrash], or [crashDuringVideo] while hardware video played
+  /// since [videoSince]), or nothing.
   @visibleForTesting
-  static CrashBlame blame(Map e, {int? videoSince, bool zeroCopy = false}) {
+  static CrashBlame blame(Map e, {int? videoSince}) {
     final during = videoSince != null && (e['time'] as int) >= videoSince;
-    if (during && zeroCopy && (decoderCrash(e) || _crashed(e))) return CrashBlame.zeroCopy;
     if (decoderCrash(e) || (during && crashDuringVideo(e))) return CrashBlame.decoder;
     return CrashBlame.none;
   }
@@ -98,22 +87,14 @@ class DiagnosticsService extends GetxService {
       // Read once: from now on it belongs to this run.
       final videoSince = _storage.read<int>(hardwareVideoKey);
       if (videoSince != null) await _storage.remove(hardwareVideoKey);
-      final mode = _storage.read<String>(hardwareVideoModeKey);
-      if (mode != null) await _storage.remove(hardwareVideoModeKey);
-      final zeroCopy = mode == zeroCopyMode;
+      // Left by builds with the zero-copy test (removed): forgotten.
+      await _storage.remove('diagnostics_hw_video_mode');
       final records = (await _channel.invokeListMethod<Map>('exitsSince', {'since': since})) ?? const [];
       final exits = mergeByProcess(records);
       for (final e in exits.reversed) {
         add(exitLine(e));
       }
-      final blames = [for (final e in exits) blame(e, videoSince: videoSince, zeroCopy: zeroCopy)];
-      if (blames.contains(CrashBlame.zeroCopy) && Get.isRegistered<SettingsService>()) {
-        final settings = SettingsService.to;
-        if (!settings.zeroCopyCrashed) {
-          settings.noteZeroCopyCrash();
-          add('[Video] zero-copy picture crashed: back to copy mode on this Android version');
-        }
-      }
+      final blames = [for (final e in exits) blame(e, videoSince: videoSince)];
       final blamed = [
         for (var i = 0; i < exits.length; i++)
           if (blames[i] == CrashBlame.decoder) exits[i],
@@ -275,4 +256,4 @@ class DiagnosticsService extends GetxService {
 }
 
 /// What a crash of the last run is put down to ([DiagnosticsService.blame]).
-enum CrashBlame { none, zeroCopy, decoder }
+enum CrashBlame { none, decoder }

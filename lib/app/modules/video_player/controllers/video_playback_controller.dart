@@ -352,7 +352,6 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     _liveSeek.cancel();
     _positionThrottle.cancel();
     releaseFrameRate();
-    _session.inPip = false;
     if (!HostOs.isWindows) _platform.invokeMethod<void>('updatePip', {'autoEnter': false, 'playing': false});
     // Background play on + playing → the audio continues after leaving the
     // player (notification + mini bar); otherwise the session ends.
@@ -444,7 +443,6 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       case 'pipChanged':
         final entered = call.arguments == true;
         inPip.value = entered;
-        _session.inPip = entered;
         if (entered) {
           controlsVisible.value = false;
           feedback.value = null;
