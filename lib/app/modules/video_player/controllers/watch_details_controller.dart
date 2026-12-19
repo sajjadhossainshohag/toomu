@@ -25,7 +25,6 @@ class WatchDetailsController extends GetxController {
   final commentsOff = false.obs;
   final loading = true.obs;
   final error = RxnString();
-  final descriptionOpen = false.obs;
 
   @override
   void onInit() {
@@ -104,6 +103,39 @@ class WatchDetailsController extends GetxController {
       if (!isClosed) replies[comment] = list;
     });
     loadingReplies.remove(comment);
+  }
+
+  /// Videos the description links to, by id, as its cards show them (title, channel, age).
+  final linked = <String, Video>{}.obs;
+  final _linkedAsked = <String>{};
+
+  /// Looks up the description's linked videos once each, a few at a time (YouTube rate-limits bursts).
+  Future<void> loadLinked(Iterable<String> ids) async {
+    final todo = [for (final id in ids) if (_linkedAsked.add(id)) id];
+    for (var i = 0; i < todo.length; i += 4) {
+      await Future.wait([
+        for (final id in todo.skip(i).take(4))
+          _part('linked video $id', () async {
+            final v = await _source.video(id);
+            if (!isClosed) linked[id] = v;
+          }),
+      ]);
+      if (isClosed) return;
+    }
+  }
+
+  /// A linked video to play: the card's, else looked up now (null when that fails).
+  Future<Video?> linkedVideo(String id) async {
+    final known = linked[id];
+    if (known != null) return known;
+    try {
+      final v = await _source.video(id);
+      if (!isClosed) linked[id] = v;
+      return v;
+    } catch (e) {
+      debugPrint('[Watch] linked video $id failed: $e');
+      return null;
+    }
   }
 
   Future<void> _part(String name, Future<void> Function() load) async {

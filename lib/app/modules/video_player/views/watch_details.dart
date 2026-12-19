@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -13,6 +12,7 @@ import '../../../widgets/option_sheet.dart';
 import '../../youtube/controllers/youtube_controller.dart';
 import '../../youtube/views/widgets/video_row.dart';
 import '../controllers/watch_details_controller.dart';
+import 'description_sheet.dart';
 
 /// Under the player while the phone is upright: the video's details, its channel, comments and Up next.
 class WatchDetails extends StatefulWidget {
@@ -66,16 +66,17 @@ class _WatchDetailsState extends State<WatchDetails> {
             ),
           );
         }
-        final open = c.descriptionOpen.value;
         // A video's own page gives "raw" as an ISO timestamp; only feed and Up next items have "2 days ago" there.
         final when = v.uploadDate == null ? v.uploadDateRaw : Formatters.ago(v.uploadDate!);
         final channel = c.channel.value;
         final likes = v.engagement.likeCount;
+        final soft = ink.withValues(alpha: 0.6);
         return ListView(
           padding: EdgeInsets.only(bottom: 24 * scale + MediaQuery.paddingOf(context).bottom),
           children: <Widget>[
+            // Like YouTube: the title, one line of channel / views / likes / age, and "more" for the description.
             InkWell(
-              onTap: () => c.descriptionOpen.toggle(),
+              onTap: () => showDescriptionSheet(c, v),
               child: Padding(
                 padding: EdgeInsets.fromLTRB(16 * scale, 14 * scale, 16 * scale, 0),
                 child: Column(
@@ -83,103 +84,76 @@ class _WatchDetailsState extends State<WatchDetails> {
                   children: <Widget>[
                     Text(
                       v.title,
-                      maxLines: open ? null : 2,
-                      overflow: open ? null : TextOverflow.ellipsis,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 17 * scale, height: 1.3, fontWeight: FontWeight.w800, color: ink),
                     ),
                     SizedBox(height: 6 * scale),
-                    Text(
-                      [
-                        '${Formatters.compact(v.engagement.viewCount)} views',
-                        ?when,
-                        if (likes != null && likes > 0) '${Formatters.compact(likes)} likes',
-                        open ? 'less' : '...more',
-                      ].join(' · '),
-                      style: TextStyle(
-                        fontSize: 12.5 * scale,
-                        fontWeight: FontWeight.w500,
-                        color: ink.withValues(alpha: 0.6),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (open && v.description.trim().isNotEmpty)
-              Container(
-                margin: EdgeInsets.fromLTRB(16 * scale, 10 * scale, 16 * scale, 0),
-                padding: EdgeInsets.all(12 * scale),
-                decoration: BoxDecoration(
-                  color: ColorConstants.groupOn(dark),
-                  borderRadius: BorderRadius.circular(14 * scale),
-                ),
-                child: SelectableText(
-                  v.description.trim(),
-                  style: TextStyle(fontSize: 13.5 * scale, height: 1.45, color: ink),
-                ),
-              ),
-            InkWell(
-              onTap: () => yt.openChannel(v, fromPlayer: true),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(16 * scale, 14 * scale, 16 * scale, 0),
-                child: Row(
-                  children: <Widget>[
-                    ClipOval(
-                      child: SizedBox.square(
-                        dimension: 38 * scale,
-                        child: channel == null || channel.logoUrl.isEmpty
-                            ? _Letter(name: v.author, size: 38)
-                            : CachedNetworkImage(
-                                imageUrl: channel.logoUrl,
-                                fit: BoxFit.cover,
-                                memCacheWidth: (38 * scale * MediaQuery.devicePixelRatioOf(context)).round(),
-                                errorWidget: (_, _, _) => _Letter(name: v.author, size: 38),
-                              ),
-                      ),
-                    ),
-                    SizedBox(width: 12 * scale),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            v.author,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 14.5 * scale, fontWeight: FontWeight.w700, color: ink),
+                    Text.rich(
+                      TextSpan(
+                        children: <InlineSpan>[
+                          TextSpan(
+                            text: v.author,
+                            style: TextStyle(fontWeight: FontWeight.w700, color: ink.withValues(alpha: 0.9)),
                           ),
-                          if (channel?.subscribersCount != null)
-                            Text(
-                              '${Formatters.compact(channel!.subscribersCount!)} subscribers',
-                              style: TextStyle(fontSize: 12 * scale, color: ink.withValues(alpha: 0.6)),
-                            ),
+                          for (final bit in [
+                            '${Formatters.compact(v.engagement.viewCount)} views',
+                            if (likes != null && likes > 0) '${Formatters.compact(likes)} likes',
+                            ?when,
+                          ])
+                            TextSpan(text: '   $bit'),
+                          TextSpan(
+                            text: '   more',
+                            style: TextStyle(fontWeight: FontWeight.w700, color: ink),
+                          ),
                         ],
                       ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5 * scale, fontWeight: FontWeight.w500, color: soft),
                     ),
-                    Icon(Icons.chevron_right_rounded, color: ink.withValues(alpha: 0.4)),
                   ],
                 ),
               ),
             ),
-            SizedBox(
-              height: 56 * scale,
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(16 * scale, 12 * scale, 16 * scale, 0),
-                scrollDirection: Axis.horizontal,
+            // The channel's picture, Download where YouTube has Subscribe, then round buttons.
+            Padding(
+              padding: EdgeInsets.fromLTRB(16 * scale, 12 * scale, 8 * scale, 0),
+              child: Row(
                 children: <Widget>[
-                  _Pill(
-                    icon: Icons.download_rounded,
-                    label: 'Download',
-                    primary: true,
-                    onTap: () => yt.openVideo(v.id.value, known: v),
+                  Tooltip(
+                    message: v.author,
+                    child: InkResponse(
+                      onTap: () => yt.openChannel(v, fromPlayer: true),
+                      child: ChannelAvatar(name: v.author, logoUrl: channel?.logoUrl, size: 38),
+                    ),
                   ),
-                  _Pill(
-                    icon: yt.isSaved(v) ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
-                    label: yt.isSaved(v) ? 'Saved' : 'Save',
+                  SizedBox(width: 10 * scale),
+                  // A narrow phone or large text shrinks the pill rather than pushing the buttons off the edge.
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: SizedBox(
+                          height: 38 * scale,
+                          child: _Pill(
+                            icon: Icons.download_rounded,
+                            label: 'Download',
+                            primary: true,
+                            onTap: () => yt.openVideo(v.id.value, known: v),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  _RoundButton(
+                    icon: yt.isSaved(v) ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                    tooltip: yt.isSaved(v) ? 'Saved' : 'Save',
                     onTap: () => yt.toggleWatchLater(v),
                   ),
-                  _Pill(icon: Icons.share_rounded, label: 'Share', onTap: () => yt.shareVideo(v)),
-                  _Pill(icon: Icons.link_rounded, label: 'Copy link', onTap: () => yt.copyLink(v)),
+                  _RoundButton(icon: Icons.share_outlined, tooltip: 'Share', onTap: () => yt.shareVideo(v)),
+                  _RoundButton(icon: Icons.link_rounded, tooltip: 'Copy link', onTap: () => yt.copyLink(v)),
                 ],
               ),
             ),
@@ -369,6 +343,24 @@ class _CommentTile extends StatelessWidget {
       ],
     );
   }
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({required this.icon, required this.tooltip, required this.onTap});
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: tooltip,
+    onPressed: onTap,
+    iconSize: 24 * context.scale,
+    visualDensity: VisualDensity.compact,
+    color: ColorConstants.textOn(context.isDark),
+    icon: Icon(icon),
+  );
 }
 
 class _Pill extends StatelessWidget {
