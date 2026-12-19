@@ -16,6 +16,8 @@ import '../../../widgets/empty_state.dart';
 import '../../../widgets/round_icon_button.dart';
 import '../../../widgets/top_fade.dart';
 import '../controllers/youtube_controller.dart';
+import '../controllers/feed_preview_controller.dart';
+import 'widgets/feed_preview_view.dart';
 import 'widgets/home_sections.dart';
 import 'widgets/shorts_shelf.dart';
 import 'widgets/video_card.dart';
@@ -203,90 +205,139 @@ class _HomeFeed extends GetView<YoutubeController> {
             if (n.metrics.pixels > n.metrics.maxScrollExtent - 800) {
               controller.loadMoreFeed();
             }
+            // YouTube's preview: stops while the feed moves, the top video in view plays once it rests.
+            final preview = FeedPreviewController.maybe;
+            if (preview != null && n.depth == 0 && n.metrics.axis == Axis.vertical) {
+              if (n is ScrollStartNotification) preview.scrollStarted();
+              if (n is ScrollEndNotification) {
+                final box = context.findRenderObject();
+                if (box is RenderBox && box.hasSize) preview.scrollStopped(box.localToGlobal(Offset.zero) & box.size);
+              }
+            }
             return false;
           },
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: <Widget>[
-              SliverToBoxAdapter(child: SizedBox(height: 8 * scale)),
-              SliverPersistentHeader(pinned: true, delegate: FeedChipsHeader(scale: scale)),
-              // Signed in but shown the general feed: why, and a way back.
-              Obx(() {
-                final notice = controller.feedNotice.value;
-                if (notice == null || controller.feedIndex.value != 0) {
-                  return const SliverToBoxAdapter(child: SizedBox.shrink());
-                }
-                return SliverToBoxAdapter(
-                  child: FeedNoticeCard(notice: notice, onAction: controller.onFeedNotice),
-                );
-              }),
-              Obx(() {
-                if (controller.feedLoading.value) {
-                  return SliverPadding(
-                    padding: EdgeInsets.fromLTRB(16 * scale, 4 * scale, 16 * scale, 24 * scale),
-                    sliver: SliverList.separated(
-                      itemCount: 3,
-                      separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
-                      itemBuilder: (_, _) => const VideoSkeleton(),
-                    ),
-                  );
-                }
-                if (controller.feedError.value != null && controller.feed.isEmpty) {
+          child: _PreviewOnLoad(
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: <Widget>[
+                SliverToBoxAdapter(child: SizedBox(height: 8 * scale)),
+                SliverPersistentHeader(pinned: true, delegate: FeedChipsHeader(scale: scale)),
+                // Signed in but shown the general feed: why, and a way back.
+                Obx(() {
+                  final notice = controller.feedNotice.value;
+                  if (notice == null || controller.feedIndex.value != 0) {
+                    return const SliverToBoxAdapter(child: SizedBox.shrink());
+                  }
                   return SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.only(top: 24 * scale),
-                      child: EmptyState(
-                        icon: Iconsax.cloud_cross_copy,
-                        title: "Couldn't load videos",
-                        message: controller.feedError.value!,
-                        actionLabel: 'Try again',
-                        onAction: controller.loadFeed,
+                    child: FeedNoticeCard(notice: notice, onAction: controller.onFeedNotice),
+                  );
+                }),
+                Obx(() {
+                  if (controller.feedLoading.value) {
+                    return SliverPadding(
+                      padding: EdgeInsets.fromLTRB(16 * scale, 4 * scale, 16 * scale, 24 * scale),
+                      sliver: SliverList.separated(
+                        itemCount: 3,
+                        separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
+                        itemBuilder: (_, _) => const VideoSkeleton(),
                       ),
+                    );
+                  }
+                  if (controller.feedError.value != null && controller.feed.isEmpty) {
+                    return SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.only(top: 24 * scale),
+                        child: EmptyState(
+                          icon: Iconsax.cloud_cross_copy,
+                          title: "Couldn't load videos",
+                          message: controller.feedError.value!,
+                          actionLabel: 'Try again',
+                          onAction: controller.loadFeed,
+                        ),
+                      ),
+                    );
+                  }
+                  final items = controller.feed;
+                  final shorts = controller.shorts.toList();
+                  final shelf = shorts.isNotEmpty && items.isNotEmpty ? 1 : 0;
+                  return SliverPadding(
+                    // Full width, like YouTube's feed: the pictures run edge to edge.
+                    padding: EdgeInsets.fromLTRB(0, 4 * scale, 0, 24 * scale),
+                    sliver: SliverList.separated(
+                      itemCount: items.length + shelf + (controller.feedLoadingMore.value ? 1 : 0),
+                      separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
+                      itemBuilder: (_, i) {
+                        if (shelf == 1 && i == 1) {
+                          // The shelf lays itself out inside the page gutter and runs past it.
+                          return Padding(
+                            padding: EdgeInsets.symmetric(horizontal: DesignMetrics.gutter * scale),
+                            child: ShortsShelf(shorts: shorts, onTap: (j) => controller.openShorts(shorts, j)),
+                          );
+                        }
+                        final at = i > 1 ? i - shelf : i;
+                        if (at >= items.length) {
+                          return Padding(
+                            padding: EdgeInsets.all(12 * scale),
+                            child: const Center(child: CircularProgressIndicator()),
+                          );
+                        }
+                        final video = items[at];
+                        return VideoCard(
+                          video: video,
+                          onTap: () => controller.watchFromCard(video),
+                          onMore: () => controller.showVideoMenu(video),
+                          onPressStart: () => controller.prefetch(video),
+                          onPressCancel: () => controller.cancelPrefetch(video),
+                          preview: FeedPreviewView(videoId: video.id.value),
+                        );
+                      },
                     ),
                   );
-                }
-                final items = controller.feed;
-                final shorts = controller.shorts.toList();
-                final shelf = shorts.isNotEmpty && items.isNotEmpty ? 1 : 0;
-                return SliverPadding(
-                  // Full width, like YouTube's feed: the pictures run edge to edge.
-                  padding: EdgeInsets.fromLTRB(0, 4 * scale, 0, 24 * scale),
-                  sliver: SliverList.separated(
-                    itemCount: items.length + shelf + (controller.feedLoadingMore.value ? 1 : 0),
-                    separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
-                    itemBuilder: (_, i) {
-                      if (shelf == 1 && i == 1) {
-                        // The shelf lays itself out inside the page gutter and runs past it.
-                        return Padding(
-                          padding: EdgeInsets.symmetric(horizontal: DesignMetrics.gutter * scale),
-                          child: ShortsShelf(shorts: shorts, onTap: (j) => controller.openShorts(shorts, j)),
-                        );
-                      }
-                      final at = i > 1 ? i - shelf : i;
-                      if (at >= items.length) {
-                        return Padding(
-                          padding: EdgeInsets.all(12 * scale),
-                          child: const Center(child: CircularProgressIndicator()),
-                        );
-                      }
-                      final video = items[at];
-                      return VideoCard(
-                        video: video,
-                        onTap: () => controller.watchFromCard(video),
-                        onMore: () => controller.showVideoMenu(video),
-                        onPressStart: () => controller.prefetch(video),
-                    onPressCancel: () => controller.cancelPrefetch(video),
-                      );
-                    },
-                  ),
-                );
-              }),
-            ],
+                }),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// The feed just loaded (or changed category): its top video plays without waiting for a scroll, like YouTube's.
+class _PreviewOnLoad extends StatefulWidget {
+  const _PreviewOnLoad({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_PreviewOnLoad> createState() => _PreviewOnLoadState();
+}
+
+class _PreviewOnLoadState extends State<_PreviewOnLoad> {
+  late final Worker _worker;
+
+  @override
+  void initState() {
+    super.initState();
+    _worker = ever(Get.find<YoutubeController>().feed, (_) => _kick());
+    _kick();
+  }
+
+  void _kick() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final preview = FeedPreviewController.maybe;
+    final box = mounted ? context.findRenderObject() : null;
+    if (preview == null || box is! RenderBox || !box.hasSize) return;
+    preview.scrollStopped(box.localToGlobal(Offset.zero) & box.size);
+  });
+
+  @override
+  void dispose() {
+    _worker.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 // ------------------------------------------------------------ search results

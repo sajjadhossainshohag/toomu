@@ -54,6 +54,7 @@ import '../../../widgets/app_dialog.dart';
 import '../../../widgets/option_sheet.dart';
 import '../../../widgets/app_snackbar.dart';
 import '../../../widgets/duplicate_download.dart';
+import 'feed_preview_controller.dart';
 
 /// A home-feed category: searches (signed out — YouTube has no public
 /// "trending" API), or one of the signed-in account's own feeds.
@@ -91,6 +92,9 @@ class YoutubeController extends GetxController {
   final AccountFeed? _accountOverride;
 
   final YoutubeProvider _yt = YoutubeProvider();
+
+  /// Shared with the feed's preview: its lookup is then the tap's (kept like a press's prefetch).
+  YoutubeProvider get provider => _yt;
   WatchSource get watchSource => _yt;
   ChannelSource get channelSource => _yt;
 
@@ -350,6 +354,7 @@ class YoutubeController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    Get.put(FeedPreviewController()); // the feed's muted preview on Wi-Fi
     _yt.warmUp(); // visitor id for the fast lookup, before the first tap
     final account = YoutubeAccountService.to;
     categories.assignAll(

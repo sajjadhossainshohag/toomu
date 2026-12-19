@@ -177,7 +177,7 @@ class VideoSessionService extends GetxService {
     _video = VideoController(
       _player!,
       configuration: Platform.isAndroid
-          ? VideoControllerConfiguration(hwdec: _androidHwdecNow)
+          ? VideoControllerConfiguration(hwdec: androidHwdecNow)
           : const VideoControllerConfiguration(),
     );
     _configure(_player!);
@@ -335,7 +335,7 @@ class VideoSessionService extends GetxService {
   /// playing with its picture on), so a crash with no tombstone in that time is put down to the decoder.
   void _markHardwareVideo() => DiagnosticsService.hardwareVideo(hardwareVideoPlaying(
         android: Platform.isAndroid,
-        hardware: _androidHwdecNow != 'no' && !_softwareNow,
+        hardware: androidHwdecNow != 'no' && !_softwareNow,
         active: _active,
         playing: playing.value,
         pictureOn: !_videoOff,
@@ -518,7 +518,7 @@ class VideoSessionService extends GetxService {
   static const androidHwdec = 'mediacodec-copy';
 
   /// [androidHwdec], or the CPU after the phone's decoder crashed on this system version (SettingsService).
-  static String get _androidHwdecNow => !Get.isRegistered<SettingsService>() ||
+  static String get androidHwdecNow => !Get.isRegistered<SettingsService>() ||
           SettingsService.to.hardwareDecoding
       ? androidHwdec
       : 'no';
@@ -658,7 +658,7 @@ class VideoSessionService extends GetxService {
     _badTimestamps = 0;
     _softwareNow = false;
     // Android: the decoder Settings asks for (also undoes the software fallback of the last video).
-    final hwdec = Platform.isAndroid ? _androidHwdecNow : _hwdecBefore;
+    final hwdec = Platform.isAndroid ? androidHwdecNow : _hwdecBefore;
     _hwdecBefore = null;
     if (mpv is NativePlayer) {
       if (hwdec != null) await mpv.setProperty('hwdec', hwdec).catchError((Object e) => debugPrint('[Video] hwdec: $e'));
