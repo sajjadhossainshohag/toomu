@@ -244,6 +244,19 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
+  testWidgets('leaving the app with a sheet open shows only the video in picture-in-picture, not the sheet', (
+    tester,
+  ) async {
+    await openWide(tester, const Size(360, 640));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Playback speed'), findsOneWidget);
+    await playback().pipChanged(true);
+    await tester.pumpAndSettle();
+    expect(find.text('Playback speed'), findsNothing, reason: 'the PiP window showed the open Comments sheet');
+    expect(find.byType(VideoPlayerView), findsOneWidget, reason: 'the player itself stays');
+  });
+
   testWidgets('the controls stay up while the ⋮ sheet is open and hide again after it closes', (tester) async {
     await openWide(tester, const Size(360, 640));
     final c = playback()

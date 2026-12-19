@@ -438,24 +438,32 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     showControls();
   }
 
+  /// The app went into picture-in-picture ([entered]) or came back out.
+  @visibleForTesting
+  Future<void> pipChanged(bool entered) async {
+    inPip.value = entered;
+    if (entered) {
+      // A sheet or dialog open over the player (comments, the ⋮ sheet) would fill the small window: only the
+      // video goes into it, as on YouTube.
+      Get.key.currentState?.popUntil((route) => route is! PopupRoute);
+      controlsVisible.value = false;
+      feedback.value = null;
+    } else {
+      // Closing the PiP window (vs. expanding it) leaves the app stopped:
+      // pause like MX.
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        await player.pause();
+      } else {
+        showControls();
+      }
+    }
+  }
+
   Future<dynamic> _onPlatformCall(MethodCall call) async {
     switch (call.method) {
       case 'pipChanged':
-        final entered = call.arguments == true;
-        inPip.value = entered;
-        if (entered) {
-          controlsVisible.value = false;
-          feedback.value = null;
-        } else {
-          // Closing the PiP window (vs. expanding it) leaves the app stopped:
-          // pause like MX.
-          await Future<void>.delayed(const Duration(milliseconds: 400));
-          if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-            await player.pause();
-          } else {
-            showControls();
-          }
-        }
+        await pipChanged(call.arguments == true);
       case 'pipShown':
         // The screen came back on with the PiP window showing (no lifecycle change reaches Flutter): the picture
         // the data saver turned off while the screen was off comes back.
