@@ -1055,7 +1055,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     return t != null && _real(t.id);
   }
 
-  /// The ⋮ sheet's rows, most used first; a row is left out where its button used to be (private folder,
+  /// The ⋮ sheet's rows, most used first: Quality, Playback speed and Subtitles on top, the rest below a divider; a row is left out where its button used to be (private folder,
   /// no picture-in-picture, one audio track, a file without qualities).
   List<PlayerMenuEntry> get menuEntries {
     final item = items.isEmpty ? null : current;
@@ -1088,12 +1088,14 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
           icon: Icons.audiotrack_rounded,
           label: 'Audio track',
           value: audio == null || !_real(audio.id) ? null : _trackLabel(audio.title, audio.language, audio.id),
+          group: 1,
         ),
       PlayerMenuEntry(
         action: PlayerMenuAction.audioOnly,
         icon: Icons.headphones_rounded,
         label: 'Audio only',
         value: audioOnly.value ? 'On' : 'Off',
+        group: 1,
         active: audioOnly.value,
       ),
       PlayerMenuEntry(

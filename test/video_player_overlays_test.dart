@@ -185,6 +185,36 @@ void main() {
     expect(find.text('Audio track'), findsNothing, reason: 'one audio track: nothing to pick');
   });
 
+  testWidgets('values and arrows in the ⋮ sheet line up at the right edge, not mid-row', (tester) async {
+    await openWide(tester, const Size(360, 640));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    final sheet = tester.getRect(find.byType(PlayerMenuSheet));
+    final arrows = [for (final e in find.byIcon(Icons.chevron_right_rounded).evaluate()) tester.getRect(find.byWidget(e.widget))];
+    expect(arrows, hasLength(greaterThanOrEqualTo(6)));
+    for (final a in arrows) {
+      expect(a.right, moreOrLessEquals(arrows.first.right, epsilon: 0.5), reason: 'every arrow in one column');
+      expect(sheet.right - a.right, lessThan(40), reason: 'at the right edge');
+    }
+    for (final v in ['1080p', '1.75x']) {
+      final r = tester.getRect(find.text(v));
+      expect(arrows.first.left - r.right, lessThan(16), reason: '$v sits just before its arrow');
+    }
+  });
+
+  testWidgets('Quality, Playback speed and Subtitles are the ⋮ sheet\'s top group, the rest below a divider', (
+    tester,
+  ) async {
+    await openWide(tester, const Size(360, 640));
+    final groups = {for (final e in playback().menuEntries) e.label: e.group};
+    expect(groups['Quality'], 0);
+    expect(groups['Playback speed'], 0);
+    expect(groups['Subtitles'], 0);
+    for (final r in ['Audio only', 'Background play', 'Picture-in-picture', 'Watch together']) {
+      expect(groups[r], greaterThan(0), reason: r);
+    }
+  });
+
   testWidgets('each moved action is reachable from the ⋮ sheet', (tester) async {
     await openWide(tester, const Size(360, 640));
     playback().audioTracks.addAll([AudioTrack('1', 'Hindi', 'hi'), AudioTrack('2', 'English', 'en')]);

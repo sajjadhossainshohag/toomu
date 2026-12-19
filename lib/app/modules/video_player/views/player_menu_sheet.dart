@@ -100,6 +100,7 @@ class _Row extends StatelessWidget {
                 ),
                 SizedBox(width: 18 * scale),
                 Expanded(
+                  flex: 3,
                   child: Text(
                     entry.label,
                     style: TextStyle(fontSize: 15 * scale, fontWeight: FontWeight.w500, letterSpacing: 0, color: ink),
@@ -107,8 +108,10 @@ class _Row extends StatelessWidget {
                 ),
                 if (value != null) ...<Widget>[
                   SizedBox(width: 12 * scale),
-                  // A long value (an audio track's name) gives way to the label.
-                  Flexible(
+                  // Right-aligned against the arrow, so every value and arrow sits in one column; a long value (an
+                  // audio track's name) takes at most 2/5 of the row and gives way to the label.
+                  Expanded(
+                    flex: 2,
                     child: Text(
                       value,
                       maxLines: 1,
@@ -123,6 +126,7 @@ class _Row extends StatelessWidget {
                     ),
                   ),
                 ],
+                SizedBox(width: 4 * scale),
                 Icon(Icons.chevron_right_rounded, size: 20 * scale, color: ink.withValues(alpha: 0.4)),
               ],
             ),
