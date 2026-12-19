@@ -105,36 +105,36 @@ class _LibraryViewState extends State<LibraryView> {
                 return RefreshIndicator(
                   onRefresh: yt.loadLibrary,
                   child: ListView.builder(
-                  padding: EdgeInsets.only(bottom: 16 * scale),
-                  itemCount: list.length,
-                  itemBuilder: (_, i) {
-                    final v = list[i];
-                    if (!removable) {
-                      return VideoRow(
-                        video: v,
-                        onTap: () => yt.watchFromCard(v),
-                        onPressStart: () => yt.prefetch(v),
-                        onPressCancel: () => yt.cancelPrefetch(v),
+                    padding: EdgeInsets.only(bottom: 16 * scale),
+                    itemCount: list.length,
+                    itemBuilder: (_, i) {
+                      final v = list[i];
+                      if (!removable) {
+                        return VideoRow(
+                          video: v,
+                          onTap: () => yt.watchFromCard(v),
+                          onPressStart: () => yt.prefetch(v),
+                          onPressCancel: () => yt.cancelPrefetch(v),
+                        );
+                      }
+                      return Dismissible(
+                        key: ValueKey('${_later ? 'later' : 'seen'}:${v.id.value}'),
+                        direction: DismissDirection.endToStart,
+                        onDismissed: (_) => _later ? yt.toggleWatchLater(v) : yt.removeWatched(v),
+                        background: Container(
+                          alignment: Alignment.centerRight,
+                          padding: EdgeInsets.only(right: 20 * scale),
+                          color: ColorConstants.error.withValues(alpha: 0.15),
+                          child: const Icon(Icons.delete_outline_rounded, color: ColorConstants.error),
+                        ),
+                        child: VideoRow(
+                          video: v,
+                          onTap: () => yt.watchFromCard(v),
+                          onPressStart: () => yt.prefetch(v),
+                          onPressCancel: () => yt.cancelPrefetch(v),
+                        ),
                       );
-                    }
-                    return Dismissible(
-                      key: ValueKey('${_later ? 'later' : 'seen'}:${v.id.value}'),
-                      direction: DismissDirection.endToStart,
-                      onDismissed: (_) => _later ? yt.toggleWatchLater(v) : yt.removeWatched(v),
-                      background: Container(
-                        alignment: Alignment.centerRight,
-                        padding: EdgeInsets.only(right: 20 * scale),
-                        color: ColorConstants.error.withValues(alpha: 0.15),
-                        child: const Icon(Icons.delete_outline_rounded, color: ColorConstants.error),
-                      ),
-                      child: VideoRow(
-                        video: v,
-                        onTap: () => yt.watchFromCard(v),
-                        onPressStart: () => yt.prefetch(v),
-                        onPressCancel: () => yt.cancelPrefetch(v),
-                      ),
-                    );
-                  },
+                    },
                   ),
                 );
               }),

@@ -7,7 +7,6 @@ import 'package:iconsax_flutter/iconsax_flutter.dart';
 import '../../../data/providers/youtube/feed_mix.dart';
 
 import '../../../core/theme/brand_colors.dart';
-import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../routes/app_pages.dart';
 import '../../../widgets/swipe_tab_view.dart';
@@ -21,6 +20,7 @@ import 'widgets/feed_preview_view.dart';
 import 'widgets/home_sections.dart';
 import 'widgets/shorts_shelf.dart';
 import 'widgets/video_card.dart';
+import 'yt_look.dart';
 
 /// Home: search/paste bar, site shortcuts, download progress and a category feed.
 /// Typing a query switches to search results; clearing returns to the feed.
@@ -29,48 +29,50 @@ class YoutubeView extends GetView<YoutubeController> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: <Widget>[
-        const _TopBar(),
-        Expanded(
-          child: TopFade(
-            child: Stack(
-              children: <Widget>[
-                Positioned.fill(
-                  child: Obx(() => controller.searching.value ? const _SearchResults() : const _HomeFeed()),
-                ),
-                // Over the feed, not instead of it: the feed keeps its scroll position. Positioned even when
-                // empty: an unpositioned child would size the Stack to nothing.
-                Positioned.fill(
-                  child: Obx(
-                    () => controller.searchFocused.value
-                        ? ValueListenableBuilder<TextEditingValue>(
-                            valueListenable: controller.searchText,
-                            builder: (context, text, _) => text.text.isEmpty
-                                ? Obx(
-                                    () => controller.history.isEmpty
-                                        ? const SizedBox.shrink()
-                                        : ColoredBox(
-                                            color: ColorConstants.pageOn(context.isDark),
-                                            child: const RecentSearchesList(),
-                                          ),
-                                  )
-                                // Typing a search, not looking at its results: suggestions, like YouTube.
-                                : text.text.trim() == controller.searchQuery.value
-                                ? const SizedBox.shrink()
-                                : ColoredBox(
-                                    color: ColorConstants.pageOn(context.isDark),
-                                    child: SearchSuggestionsList(typed: text.text),
-                                  ),
-                          )
-                        : const SizedBox.shrink(),
+    return YtLook(
+      child: Column(
+        children: <Widget>[
+          const _TopBar(),
+          Expanded(
+            child: TopFade(
+              child: Stack(
+                children: <Widget>[
+                  Positioned.fill(
+                    child: Obx(() => controller.searching.value ? const _SearchResults() : const _HomeFeed()),
                   ),
-                ),
-              ],
+                  // Over the feed, not instead of it: the feed keeps its scroll position. Positioned even when
+                  // empty: an unpositioned child would size the Stack to nothing.
+                  Positioned.fill(
+                    child: Obx(
+                      () => controller.searchFocused.value
+                          ? ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: controller.searchText,
+                              builder: (context, text, _) => text.text.isEmpty
+                                  ? Obx(
+                                      () => controller.history.isEmpty
+                                          ? const SizedBox.shrink()
+                                          : ColoredBox(
+                                              color: YtColors.of(context).page,
+                                              child: const RecentSearchesList(),
+                                            ),
+                                    )
+                                  // Typing a search, not looking at its results: suggestions, like YouTube.
+                                  : text.text.trim() == controller.searchQuery.value
+                                  ? const SizedBox.shrink()
+                                  : ColoredBox(
+                                      color: YtColors.of(context).page,
+                                      child: SearchSuggestionsList(typed: text.text),
+                                    ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -84,11 +86,11 @@ class _TopBar extends GetView<YoutubeController> {
   Widget build(BuildContext context) {
     final double scale = context.scale;
     final bool dark = context.isDark;
-    final Color ink = ColorConstants.textOn(dark);
+    final Color ink = YtColors.of(context).text;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       child: ColoredBox(
-        color: ColorConstants.pageOn(dark),
+        color: YtColors.of(context).page,
         child: SafeArea(
           bottom: false,
           child: SizedBox(
@@ -175,7 +177,7 @@ class _Logo extends StatelessWidget {
             fontSize: 20 * scale,
             fontWeight: FontWeight.w800,
             letterSpacing: -0.8,
-            color: ColorConstants.textOn(context.isDark),
+            color: YtColors.of(context).text,
           ),
         ),
       ],
@@ -219,6 +221,8 @@ class _HomeFeed extends GetView<YoutubeController> {
           child: _PreviewOnLoad(
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
+              // About two cards past each edge: their pictures are decoded before they scroll in, not as they do.
+              scrollCacheExtent: ScrollCacheExtent.pixels(700 * scale),
               slivers: <Widget>[
                 SliverToBoxAdapter(child: SizedBox(height: 8 * scale)),
                 SliverPersistentHeader(pinned: true, delegate: FeedChipsHeader(scale: scale)),
@@ -235,7 +239,7 @@ class _HomeFeed extends GetView<YoutubeController> {
                 Obx(() {
                   if (controller.feedLoading.value) {
                     return SliverPadding(
-                      padding: EdgeInsets.fromLTRB(16 * scale, 4 * scale, 16 * scale, 24 * scale),
+                      padding: EdgeInsets.fromLTRB(0, 4 * scale, 0, 24 * scale),
                       sliver: SliverList.separated(
                         itemCount: 3,
                         separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
@@ -348,7 +352,7 @@ class _SearchResults extends GetView<YoutubeController> {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final Color ink = ColorConstants.textOn(context.isDark);
+    final Color ink = YtColors.of(context).text;
 
     return Column(
       children: <Widget>[
@@ -361,7 +365,7 @@ class _SearchResults extends GetView<YoutubeController> {
                   () => Text.rich(
                     TextSpan(
                       text: 'Results for ',
-                      style: TextStyle(color: ink.withValues(alpha: 0.6)),
+                      style: TextStyle(color: YtColors.of(context).soft),
                       children: <InlineSpan>[
                         TextSpan(
                           text: '"${controller.searchQuery.value}"',
@@ -388,7 +392,7 @@ class _SearchResults extends GetView<YoutubeController> {
           child: Obx(() {
             if (controller.loading.value) {
               return ListView.separated(
-                padding: EdgeInsets.fromLTRB(16 * scale, 12 * scale, 16 * scale, 24 * scale),
+                padding: EdgeInsets.fromLTRB(0, 12 * scale, 0, 24 * scale),
                 itemCount: 3,
                 separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
                 itemBuilder: (_, _) => const VideoSkeleton(),
@@ -454,7 +458,7 @@ class FeedNoticeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final double scale = context.scale;
     final bool dark = context.isDark;
-    final Color ink = ColorConstants.textOn(dark);
+    final Color ink = YtColors.of(context).text;
     final Color primary = BrandColors.of(context).primary;
     final signIn = notice.action == HomeFeedAction.signIn;
     return Padding(

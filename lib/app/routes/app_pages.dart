@@ -20,6 +20,7 @@ import '../modules/video_player/views/video_player_view.dart';
 import '../modules/videos/bindings/videos_binding.dart';
 import '../modules/videos/views/video_folder_view.dart';
 import '../modules/youtube/views/library_view.dart';
+import '../modules/youtube/views/yt_look.dart';
 
 part 'app_routes.dart';
 
@@ -83,7 +84,7 @@ class AppPages {
     ),
     GetPage(
       name: _Paths.channel,
-      page: () => ChannelView(),
+      page: () => YtLook(child: ChannelView()),
       binding: ChannelBinding(),
     ),
     GetPage(
@@ -91,7 +92,7 @@ class AppPages {
       page: () => const ShortsView(),
       binding: ShortsBinding(),
     ),
-    GetPage(name: _Paths.library, page: () => const LibraryView()),
+    GetPage(name: _Paths.library, page: () => const YtLook(child: LibraryView())),
     GetPage(
       name: _Paths.privateFolder,
       page: () => const PrivateFolderView(),

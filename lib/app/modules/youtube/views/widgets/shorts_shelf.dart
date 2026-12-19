@@ -7,6 +7,7 @@ import '../../../../core/utils/decode_size.dart';
 import '../../../../core/theme/color_constants.dart';
 import '../../../../core/theme/design_metrics.dart';
 import '../../../../widgets/track_artwork.dart';
+import '../yt_look.dart';
 
 class ShortsShelf extends StatelessWidget {
   const ShortsShelf({required this.shorts, required this.onTap, super.key});
@@ -23,15 +24,11 @@ class ShortsShelf extends StatelessWidget {
       children: <Widget>[
         Row(
           children: <Widget>[
-            Icon(Icons.slow_motion_video_rounded, size: 20 * scale, color: ColorConstants.primary),
+            Icon(Icons.slow_motion_video_rounded, size: 20 * scale, color: YtColors.red),
             SizedBox(width: 8 * scale),
             Text(
               'Shorts',
-              style: TextStyle(
-                fontSize: 16 * scale,
-                fontWeight: FontWeight.w800,
-                color: ColorConstants.textOn(context.isDark),
-              ),
+              style: TextStyle(fontSize: 16 * scale, fontWeight: FontWeight.w800, color: YtColors.of(context).text),
             ),
           ],
         ),

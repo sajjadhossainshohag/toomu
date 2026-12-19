@@ -93,8 +93,7 @@ class FormatSheet extends GetView<YoutubeController> {
               else if (controller.formatsError.value != null) ...<Widget>[
                 Padding(
                   padding: EdgeInsets.only(top: 16 * scale),
-                  child: InfoBanner(controller.formatsError.value!,
-                      icon: Icons.error_outline_rounded),
+                  child: InfoBanner(controller.formatsError.value!, icon: Icons.error_outline_rounded),
                 ),
                 if (controller.needsSignIn.value)
                   Padding(
@@ -105,32 +104,32 @@ class FormatSheet extends GetView<YoutubeController> {
                       onTap: controller.signInAndRetry,
                     ),
                   ),
-              ]
-              else ...() {
-                final video = MediaFormat.firstFour(controller.videoFormats);
-                final picked = MediaFormat.recommended(video.first, controller.lastVideoQuality);
-                return <Widget>[
-                  if (video.first.isNotEmpty) ...<Widget>[
-                    const SectionTitle('Video', padded: false),
-                    _CardGrid(
-                      cards: [
-                        for (final f in video.first)
-                          _QualityCard(format: f, highlighted: f == picked, onTap: () => controller.download(f)),
-                      ],
-                    ),
-                  ],
-                  if (video.more.isNotEmpty) _MoreQualities(formats: video.more, onPick: controller.download),
-                  if (controller.audioFormats.isNotEmpty) ...<Widget>[
-                    const SectionTitle('Audio only', padded: false),
-                    _CardGrid(
-                      cards: [
-                        for (final f in controller.audioFormats)
-                          _QualityCard(format: f, onTap: () => controller.download(f)),
-                      ],
-                    ),
-                  ],
-                ];
-              }(),
+              ] else
+                ...() {
+                  final video = MediaFormat.firstFour(controller.videoFormats);
+                  final picked = MediaFormat.recommended(video.first, controller.lastVideoQuality);
+                  return <Widget>[
+                    if (video.first.isNotEmpty) ...<Widget>[
+                      const SectionTitle('Video', padded: false),
+                      _CardGrid(
+                        cards: [
+                          for (final f in video.first)
+                            _QualityCard(format: f, highlighted: f == picked, onTap: () => controller.download(f)),
+                        ],
+                      ),
+                    ],
+                    if (video.more.isNotEmpty) _MoreQualities(formats: video.more, onPick: controller.download),
+                    if (controller.audioFormats.isNotEmpty) ...<Widget>[
+                      const SectionTitle('Audio only', padded: false),
+                      _CardGrid(
+                        cards: [
+                          for (final f in controller.audioFormats)
+                            _QualityCard(format: f, onTap: () => controller.download(f)),
+                        ],
+                      ),
+                    ],
+                  ];
+                }(),
             ],
           );
         }),
@@ -160,7 +159,11 @@ class _VideoHeader extends StatelessWidget {
             height: 63 * scale,
             child: thumb == null
                 ? const ArtworkPlaceholder(size: 112, radius: 0, icon: Icons.smart_display_rounded)
-                : CachedNetworkImage(imageUrl: thumb!, fit: BoxFit.cover, memCacheWidth: (112 * scale * MediaQuery.devicePixelRatioOf(context)).round()),
+                : CachedNetworkImage(
+                    imageUrl: thumb!,
+                    fit: BoxFit.cover,
+                    memCacheWidth: (112 * scale * MediaQuery.devicePixelRatioOf(context)).round(),
+                  ),
           ),
         ),
         SizedBox(width: 12 * scale),
@@ -172,25 +175,14 @@ class _VideoHeader extends StatelessWidget {
                 title ?? 'Loading…',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14 * scale,
-                  height: 1.3,
-                  fontWeight: FontWeight.w700,
-                  color: ink,
-                ),
+                style: TextStyle(fontSize: 14 * scale, height: 1.3, fontWeight: FontWeight.w700, color: ink),
               ),
               SizedBox(height: 4 * scale),
               Text(
-                [author, if (duration != null) Formatters.duration(duration)]
-                    .whereType<String>()
-                    .join(' • '),
+                [author, if (duration != null) Formatters.duration(duration)].whereType<String>().join(' • '),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12 * scale,
-                  fontWeight: FontWeight.w500,
-                  color: ink.withValues(alpha: 0.6),
-                ),
+                style: TextStyle(fontSize: 12 * scale, fontWeight: FontWeight.w500, color: ink.withValues(alpha: 0.6)),
               ),
             ],
           ),
@@ -230,13 +222,13 @@ class _FormatTile extends StatelessWidget {
                   icon: format.convert != null
                       ? Icons.library_music_rounded
                       : audio
-                          ? Icons.music_note_rounded
-                          : Icons.movie_rounded,
+                      ? Icons.music_note_rounded
+                      : Icons.movie_rounded,
                   tint: format.convert != null
                       ? ColorConstants.tileRate
                       : audio
-                          ? ColorConstants.tileAudio
-                          : ColorConstants.tileVideo,
+                      ? ColorConstants.tileAudio
+                      : ColorConstants.tileVideo,
                 ),
                 SizedBox(width: 12 * scale),
                 Expanded(
@@ -245,11 +237,7 @@ class _FormatTile extends StatelessWidget {
                     children: <Widget>[
                       Text(
                         format.name,
-                        style: TextStyle(
-                          fontSize: 14 * scale,
-                          fontWeight: FontWeight.w700,
-                          color: ink,
-                        ),
+                        style: TextStyle(fontSize: 14 * scale, fontWeight: FontWeight.w700, color: ink),
                       ),
                       Text(
                         audio ? format.detail : '${format.label} · ${format.detail}',
@@ -278,8 +266,7 @@ class _FormatTile extends StatelessWidget {
                   width: 32 * scale,
                   height: 32 * scale,
                   decoration: BoxDecoration(gradient: brand.pillGradient, shape: BoxShape.circle),
-                  child: Icon(Icons.download_rounded,
-                      size: 18 * scale, color: ColorConstants.white),
+                  child: Icon(Icons.download_rounded, size: 18 * scale, color: ColorConstants.white),
                 ),
               ],
             ),
@@ -333,7 +320,10 @@ class _QualityCard extends StatelessWidget {
     final bool video = format.kind == DownloadKind.video;
     final Color fg = highlighted ? ColorConstants.white : ColorConstants.textOn(dark);
     final BorderRadius radius = BorderRadius.circular(16 * scale);
-    final String sub = [if (video) format.label, if (format.sizeBytes > 0) '~${Formatters.bytes(format.sizeBytes)}'].join(' · ');
+    final String sub = [
+      if (video) format.label,
+      if (format.sizeBytes > 0) '~${Formatters.bytes(format.sizeBytes)}',
+    ].join(' · ');
     return Material(
       color: highlighted ? ColorConstants.transparent : ColorConstants.groupOn(dark),
       shape: RoundedRectangleBorder(
@@ -341,7 +331,9 @@ class _QualityCard extends StatelessWidget {
         side: highlighted ? BorderSide.none : BorderSide(color: ColorConstants.textOn(dark).withValues(alpha: 0.12)),
       ),
       child: Ink(
-        decoration: highlighted ? BoxDecoration(gradient: BrandColors.of(context).pillGradient, borderRadius: radius) : null,
+        decoration: highlighted
+            ? BoxDecoration(gradient: BrandColors.of(context).pillGradient, borderRadius: radius)
+            : null,
         child: InkWell(
           onTap: onTap,
           borderRadius: radius,
@@ -360,11 +352,22 @@ class _QualityCard extends StatelessWidget {
                         style: TextStyle(fontSize: 15.5 * scale, fontWeight: FontWeight.w800, color: fg),
                       ),
                     ),
-                    Icon(Icons.download_rounded, size: 20 * scale, color: fg.withValues(alpha: highlighted ? 1 : 0.55)),
+                    Icon(
+                      Icons.download_rounded,
+                      size: 20 * scale,
+                      color: fg.withValues(alpha: highlighted ? 1 : 0.55),
+                    ),
                   ],
                 ),
                 if (sub.isNotEmpty)
-                  Text(sub, style: TextStyle(fontSize: 12.5 * scale, fontWeight: FontWeight.w600, color: fg.withValues(alpha: 0.75))),
+                  Text(
+                    sub,
+                    style: TextStyle(
+                      fontSize: 12.5 * scale,
+                      fontWeight: FontWeight.w600,
+                      color: fg.withValues(alpha: 0.75),
+                    ),
+                  ),
                 SizedBox(height: 4 * scale),
                 Text(
                   format.detail,
@@ -404,9 +407,7 @@ class _MoreQualitiesState extends State<_MoreQualities> {
     final Color ink = ColorConstants.textOn(context.isDark);
     if (_open) {
       return Column(
-        children: <Widget>[
-          for (final f in widget.formats) _FormatTile(format: f, onTap: () => widget.onPick(f)),
-        ],
+        children: <Widget>[for (final f in widget.formats) _FormatTile(format: f, onTap: () => widget.onPick(f))],
       );
     }
     final names = [for (final f in widget.formats) f.height > 1080 ? f.name : f.label].join(', ');
@@ -422,7 +423,11 @@ class _MoreQualitiesState extends State<_MoreQualities> {
             Expanded(
               child: Text(
                 'More ($names)',
-                style: TextStyle(fontSize: 13.5 * scale, fontWeight: FontWeight.w600, color: ink.withValues(alpha: 0.75)),
+                style: TextStyle(
+                  fontSize: 13.5 * scale,
+                  fontWeight: FontWeight.w600,
+                  color: ink.withValues(alpha: 0.75),
+                ),
               ),
             ),
           ],
@@ -483,7 +488,11 @@ class _CandidateTile extends StatelessWidget {
                         [video.author, if (video.duration != null) Formatters.duration(video.duration)].join(' • '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5 * scale, fontWeight: FontWeight.w500, color: ink.withValues(alpha: 0.55)),
+                        style: TextStyle(
+                          fontSize: 11.5 * scale,
+                          fontWeight: FontWeight.w500,
+                          color: ink.withValues(alpha: 0.55),
+                        ),
                       ),
                     ],
                   ),

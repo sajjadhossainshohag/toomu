@@ -17,6 +17,7 @@ import 'package:toomu/app/services/youtube_account_service.dart';
 import 'package:toomu/app/routes/app_pages.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import 'package:toomu/app/modules/youtube/views/yt_look.dart';
 import 'package:toomu/app/widgets/yt_thumbnail.dart';
 
 import 'support/temp_storage.dart';
@@ -148,6 +149,22 @@ void main() {
     final picture = tester.getRect(find.byType(YtThumbnail).first);
     expect(picture.left, 0);
     expect(picture.width, 390);
+    await settle(tester);
+  });
+
+  testWidgets("the YouTube tab wears YouTube's colours, not the app's: white page, grey chips, the picked one dark",
+      (tester) async {
+    await open(tester);
+    final page = tester.widget<ColoredBox>(
+      find.descendant(of: find.byType(YtLook), matching: find.byType(ColoredBox)).first,
+    );
+    expect(page.color, const Color(0xFFFFFFFF));
+    Color chipOf(String label) =>
+        tester.widget<Material>(find.ancestor(of: find.text(label), matching: find.byType(Material)).first).color!;
+    final yt = Get.find<YoutubeController>();
+    final labels = yt.categories.map((c) => c.label).toList();
+    expect(chipOf(labels[0]), const Color(0xFF0F0F0F), reason: 'picked: inverted');
+    expect(chipOf(labels[1]), const Color(0xFFF2F2F2), reason: "YouTube's grey");
     await settle(tester);
   });
 

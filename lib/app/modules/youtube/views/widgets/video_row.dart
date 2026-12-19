@@ -7,6 +7,7 @@ import '../../../../core/theme/design_metrics.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../widgets/press_start.dart';
 import '../../../../widgets/yt_thumbnail.dart';
+import '../yt_look.dart';
 
 /// A video as a row: thumbnail on the left, title and channel on the right (Up next, a channel's videos).
 class VideoRow extends StatelessWidget {
@@ -22,7 +23,7 @@ class VideoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final Color ink = ColorConstants.textOn(context.isDark);
+    final Color ink = YtColors.of(context).text;
     final row = InkWell(
       onTap: onTap,
       child: Padding(
@@ -45,10 +46,17 @@ class VideoRow extends StatelessWidget {
                         bottom: 6 * scale,
                         child: Container(
                           padding: EdgeInsets.symmetric(horizontal: 5 * scale, vertical: 2 * scale),
-                          decoration: BoxDecoration(color: ColorConstants.black.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(6 * scale)),
+                          decoration: BoxDecoration(
+                            color: ColorConstants.black.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(6 * scale),
+                          ),
                           child: Text(
                             Formatters.duration(video.duration),
-                            style: TextStyle(fontSize: 10.5 * scale, fontWeight: FontWeight.w700, color: ColorConstants.white),
+                            style: TextStyle(
+                              fontSize: 10.5 * scale,
+                              fontWeight: FontWeight.w700,
+                              color: ColorConstants.white,
+                            ),
                           ),
                         ),
                       ),
@@ -75,7 +83,7 @@ class VideoRow extends StatelessWidget {
                     ].join(' · '),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12 * scale, color: ink.withValues(alpha: 0.6)),
+                    style: TextStyle(fontSize: 12 * scale, color: YtColors.of(context).soft),
                   ),
                 ],
               ),

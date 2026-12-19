@@ -16,6 +16,7 @@ import '../../../home/controllers/home_controller.dart';
 import '../../../home/home_tabs.dart';
 import '../../controllers/youtube_controller.dart';
 import 'video_row.dart';
+import '../yt_look.dart';
 
 /// Round site shortcuts; each opens in the in-app browser.
 class SiteIconsRow extends StatelessWidget {
@@ -24,7 +25,7 @@ class SiteIconsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final Color ink = ColorConstants.textOn(context.isDark);
+    final Color ink = YtColors.of(context).text;
     return Obx(
       () => SizedBox(
         height: 84 * scale,
@@ -53,7 +54,11 @@ class SiteIconsRow extends StatelessWidget {
                         s.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5 * scale, fontWeight: FontWeight.w600, color: ink.withValues(alpha: 0.8)),
+                        style: TextStyle(
+                          fontSize: 11.5 * scale,
+                          fontWeight: FontWeight.w600,
+                          color: ink.withValues(alpha: 0.8),
+                        ),
                       ),
                     ],
                   ),
@@ -73,8 +78,7 @@ class ActiveDownloadsBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final bool dark = context.isDark;
-    final Color ink = ColorConstants.textOn(dark);
+    final Color ink = YtColors.of(context).text;
     final BrandColors brand = BrandColors.of(context);
     final BorderRadius radius = BorderRadius.circular(16 * scale);
     return Obx(() {
@@ -86,7 +90,7 @@ class ActiveDownloadsBar extends StatelessWidget {
       return Padding(
         padding: EdgeInsets.fromLTRB(16 * scale, 12 * scale, 16 * scale, 0),
         child: Material(
-          color: ColorConstants.groupOn(dark),
+          color: YtColors.of(context).chip,
           borderRadius: radius,
           child: InkWell(
             borderRadius: radius,
@@ -148,8 +152,6 @@ class RecentSearchesList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final bool dark = context.isDark;
-    final Color ink = ColorConstants.textOn(dark);
     final yt = Get.find<YoutubeController>();
     // Part of the search field: a tap here would otherwise unfocus it first, and the list would be gone before
     // the tap lands.
@@ -160,7 +162,10 @@ class RecentSearchesList extends StatelessWidget {
           children: <Widget>[
             Container(
               padding: EdgeInsets.symmetric(vertical: 6 * scale),
-              decoration: BoxDecoration(color: ColorConstants.groupOn(dark), borderRadius: BorderRadius.circular(18 * scale)),
+              decoration: BoxDecoration(
+                color: YtColors.of(context).chip,
+                borderRadius: BorderRadius.circular(18 * scale),
+              ),
               child: Column(
                 children: <Widget>[
                   Padding(
@@ -170,7 +175,11 @@ class RecentSearchesList extends StatelessWidget {
                         Expanded(
                           child: Text(
                             'Recent searches',
-                            style: TextStyle(fontSize: 13 * scale, fontWeight: FontWeight.w700, color: ink.withValues(alpha: 0.6)),
+                            style: TextStyle(
+                              fontSize: 13 * scale,
+                              fontWeight: FontWeight.w700,
+                              color: YtColors.of(context).soft,
+                            ),
                           ),
                         ),
                         _TextAction(label: 'Clear', onTap: yt.clearHistory),
@@ -198,8 +207,6 @@ class SearchSuggestionsList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final bool dark = context.isDark;
-    final Color ink = ColorConstants.textOn(dark);
     final yt = Get.find<YoutubeController>();
     return TextFieldTapRegion(
       child: Obx(() {
@@ -214,7 +221,10 @@ class SearchSuggestionsList extends StatelessWidget {
             if (recent.isNotEmpty || suggested.isNotEmpty)
               Container(
                 padding: EdgeInsets.symmetric(vertical: 6 * scale),
-                decoration: BoxDecoration(color: ColorConstants.groupOn(dark), borderRadius: BorderRadius.circular(18 * scale)),
+                decoration: BoxDecoration(
+                  color: YtColors.of(context).chip,
+                  borderRadius: BorderRadius.circular(18 * scale),
+                ),
                 child: Column(
                   children: <Widget>[
                     for (final r in recent) _QueryRow(query: r, icon: Iconsax.clock_copy, typed: typed),
@@ -227,7 +237,7 @@ class SearchSuggestionsList extends StatelessWidget {
                 padding: EdgeInsets.fromLTRB(4 * scale, 18 * scale, 4 * scale, 4 * scale),
                 child: Text(
                   'Videos',
-                  style: TextStyle(fontSize: 13 * scale, fontWeight: FontWeight.w700, color: ink.withValues(alpha: 0.6)),
+                  style: TextStyle(fontSize: 13 * scale, fontWeight: FontWeight.w700, color: YtColors.of(context).soft),
                 ),
               ),
               for (final v in videos)
@@ -259,7 +269,7 @@ class _QueryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final Color ink = ColorConstants.textOn(context.isDark);
+    final Color ink = YtColors.of(context).text;
     final yt = Get.find<YoutubeController>();
     final style = TextStyle(fontSize: 15 * scale, color: ink);
     final t = typed.trimLeft();
@@ -281,7 +291,10 @@ class _QueryRow extends StatelessWidget {
                     ? TextSpan(
                         children: <TextSpan>[
                           TextSpan(text: query.substring(0, t.length)),
-                          TextSpan(text: query.substring(t.length), style: const TextStyle(fontWeight: FontWeight.w700)),
+                          TextSpan(
+                            text: query.substring(t.length),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ],
                       )
                     : TextSpan(text: query),
@@ -322,7 +335,7 @@ class FeedChipsHeader extends SliverPersistentHeaderDelegate {
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
     final yt = Get.find<YoutubeController>();
     return ColoredBox(
-      color: ColorConstants.pageOn(context.isDark),
+      color: YtColors.of(context).page,
       child: Obx(() {
         final labels = yt.categories.map((c) => c.label).toList();
         final picked = yt.feedIndex.value;
@@ -340,7 +353,7 @@ class FeedChipsHeader extends SliverPersistentHeaderDelegate {
   bool shouldRebuild(FeedChipsHeader old) => old.scale != scale;
 }
 
-/// YouTube's category chip: plain text, the picked one on a soft rounded pill.
+/// YouTube's category chip.
 class FeedChip extends StatelessWidget {
   const FeedChip({required this.label, required this.selected, required this.onTap, super.key});
 
@@ -351,31 +364,31 @@ class FeedChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final bool dark = context.isDark;
-    final Color ink = ColorConstants.textOn(dark);
-    final radius = BorderRadius.circular(20 * scale);
-    return Semantics(
-      selected: selected,
-      button: true,
-      child: Material(
-        color: selected ? ink.withValues(alpha: dark ? 0.14 : 0.08) : Colors.transparent,
-        shape: RoundedRectangleBorder(
+    final c = YtColors.of(context);
+    final radius = BorderRadius.circular(8 * scale);
+    return Padding(
+      padding: EdgeInsets.only(right: 8 * scale),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          // YouTube's: grey chips, the picked one inverted.
+          color: selected ? c.chipOn : c.chip,
           borderRadius: radius,
-          side: selected ? BorderSide(color: ink.withValues(alpha: 0.12)) : BorderSide.none,
-        ),
-        child: InkWell(
-          borderRadius: radius,
-          onTap: onTap,
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12 * scale),
-            child: Center(
-              widthFactor: 1,
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 15 * scale,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: selected ? ink : ink.withValues(alpha: 0.85),
+          child: InkWell(
+            borderRadius: radius,
+            onTap: onTap,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12 * scale),
+              child: Center(
+                widthFactor: 1,
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 14 * scale,
+                    fontWeight: FontWeight.w600,
+                    color: selected ? c.chipOnText : c.text,
+                  ),
                 ),
               ),
             ),
@@ -393,38 +406,34 @@ class VideoSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final bool dark = context.isDark;
-    final Color bone = ColorConstants.textOn(dark).withValues(alpha: dark ? 0.07 : 0.06);
+    final Color bone = YtColors.of(context).bone;
     Widget bar(double w, double h) => Container(
-          width: w,
-          height: h,
-          decoration: BoxDecoration(color: bone, borderRadius: BorderRadius.circular(6 * scale)),
-        );
-    return Container(
-      decoration: BoxDecoration(
-        color: ColorConstants.groupOn(dark),
-        borderRadius: BorderRadius.circular(16 * scale),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          AspectRatio(aspectRatio: 16 / 9, child: ColoredBox(color: bone)),
-          Padding(
-            padding: EdgeInsets.all(14 * scale),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                bar(240 * scale, 12 * scale),
-                SizedBox(height: 8 * scale),
-                bar(160 * scale, 12 * scale),
-                SizedBox(height: 10 * scale),
-                bar(90 * scale, 10 * scale),
-              ],
-            ),
+      width: w,
+      height: h,
+      decoration: BoxDecoration(color: bone, borderRadius: BorderRadius.circular(6 * scale)),
+    );
+    // Shaped like the card: the picture edge to edge, lines under it.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        AspectRatio(
+          aspectRatio: 16 / 9,
+          child: ColoredBox(color: bone),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(16 * scale, 12 * scale, 16 * scale, 14 * scale),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              bar(240 * scale, 12 * scale),
+              SizedBox(height: 8 * scale),
+              bar(160 * scale, 12 * scale),
+              SizedBox(height: 10 * scale),
+              bar(90 * scale, 10 * scale),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -437,16 +446,14 @@ class _TextAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => GestureDetector(
-        onTap: onTap,
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13 * context.scale,
-            fontWeight: FontWeight.w600,
-            color: context.isDark
-                ? BrandColors.of(context).accent
-                : BrandColors.of(context).primary,
-          ),
-        ),
-      );
+    onTap: onTap,
+    child: Text(
+      label,
+      style: TextStyle(
+        fontSize: 13 * context.scale,
+        fontWeight: FontWeight.w600,
+        color: context.isDark ? BrandColors.of(context).accent : BrandColors.of(context).primary,
+      ),
+    ),
+  );
 }

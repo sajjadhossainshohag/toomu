@@ -1,4 +1,3 @@
-
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -8,6 +7,7 @@ import '../../../../core/theme/design_metrics.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../widgets/press_start.dart';
 import '../../../../widgets/yt_thumbnail.dart';
+import '../yt_look.dart';
 
 class VideoCard extends StatelessWidget {
   const VideoCard({
@@ -38,7 +38,7 @@ class VideoCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
-    final Color ink = ColorConstants.textOn(context.isDark);
+    final Color ink = YtColors.of(context).text;
 
     // Like YouTube's feed: the picture edge to edge, then the title, "channel • views • age" and ⋮ under it.
     final card = InkWell(
@@ -67,7 +67,11 @@ class VideoCard extends StatelessWidget {
                       ),
                       child: Text(
                         Formatters.duration(video.duration),
-                        style: TextStyle(fontSize: 12 * scale, fontWeight: FontWeight.w600, color: ColorConstants.white),
+                        style: TextStyle(
+                          fontSize: 12 * scale,
+                          fontWeight: FontWeight.w600,
+                          color: ColorConstants.white,
+                        ),
                       ),
                     ),
                   ),
@@ -98,7 +102,7 @@ class VideoCard extends StatelessWidget {
                         ].join(' • '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12.5 * scale, color: ink.withValues(alpha: 0.6)),
+                        style: TextStyle(fontSize: 12.5 * scale, color: YtColors.of(context).soft),
                       ),
                     ],
                   ),
