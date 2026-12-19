@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../core/theme/app_theme.dart';
 import '../core/theme/color_constants.dart';
 import '../core/theme/design_metrics.dart';
 
@@ -69,9 +70,10 @@ class AppHeader extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 22 * scale,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.2,
+                                fontFamily: AppTheme.headingFamily,
+                                fontSize: 23 * scale,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
                                 color: ink,
                               ),
                             ),

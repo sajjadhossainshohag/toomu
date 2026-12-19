@@ -7,7 +7,14 @@ import 'color_constants.dart';
 class AppTheme {
   const AppTheme._();
 
-  static const String fontFamily = 'Plus Jakarta Sans';
+  /// Body text and controls.
+  static const String fontFamily = 'Inter';
+
+  /// Headings: page titles, headlines, titleLarge.
+  static const String headingFamily = 'Outfit';
+
+  /// Bangla letters, which Inter and Outfit don't have.
+  static const List<String> fallback = <String>['Hind Siliguri'];
   static const double cardRadius = 16;
   static const double tileRadius = 20;
 
@@ -59,6 +66,7 @@ class AppTheme {
       useMaterial3: true,
       colorScheme: scheme,
       fontFamily: fontFamily,
+      fontFamilyFallback: fallback,
       scaffoldBackgroundColor: scheme.surface,
       textTheme: text,
       textSelectionTheme: TextSelectionThemeData(
@@ -196,13 +204,21 @@ class AppTheme {
   static TextTheme _textTheme(ColorScheme scheme) {
     final Color on = scheme.onSurface;
     final Color muted = scheme.onSurfaceVariant;
-    TextStyle s(double size, FontWeight w, Color c) =>
-        TextStyle(fontSize: size, fontWeight: w, letterSpacing: 0, color: c);
+    TextStyle s(double size, FontWeight w, Color c) => TextStyle(
+      fontSize: size,
+      fontWeight: w,
+      letterSpacing: 0,
+      color: c,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fallback,
+    );
+    TextStyle h(double size, FontWeight w, Color c) =>
+        s(size, w, c).copyWith(fontFamily: headingFamily, letterSpacing: -0.2);
     return TextTheme(
-      headlineLarge: s(32, FontWeight.w700, on),
-      headlineMedium: s(28, FontWeight.w700, on),
-      headlineSmall: s(24, FontWeight.w700, on),
-      titleLarge: s(20, FontWeight.w700, on),
+      headlineLarge: h(32, FontWeight.w700, on),
+      headlineMedium: h(28, FontWeight.w700, on),
+      headlineSmall: h(24, FontWeight.w700, on),
+      titleLarge: h(20, FontWeight.w700, on),
       titleMedium: s(16, FontWeight.w600, on),
       titleSmall: s(14, FontWeight.w600, on),
       bodyLarge: s(16, FontWeight.w400, on),

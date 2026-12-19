@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/brand_colors.dart';
 import '../../../core/theme/design_metrics.dart';
 
@@ -38,12 +39,23 @@ class YtLook extends StatelessWidget {
     pillLight: Color(0xFFFF4E45),
   );
 
+  /// YouTube's own font (Android's system font too), with the app's Bangla
+  /// fallback.
+  static const String fontFamily = 'Roboto';
+
+  static TextTheme textTheme(TextTheme base) => base.apply(
+    fontFamily: fontFamily,
+    fontFamilyFallback: AppTheme.fallback,
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = YtColors.of(context);
     return Theme(
       data: theme.copyWith(
+        textTheme: textTheme(theme.textTheme),
+        primaryTextTheme: textTheme(theme.primaryTextTheme),
         scaffoldBackgroundColor: c.page,
         canvasColor: c.page,
         colorScheme: theme.colorScheme.copyWith(primary: YtColors.red, surface: c.page),
@@ -51,7 +63,17 @@ class YtLook extends StatelessWidget {
         textSelectionTheme: const TextSelectionThemeData(cursorColor: YtColors.red),
         extensions: ({...theme.extensions}..[BrandColors] = _brand).values,
       ),
-      child: ColoredBox(color: c.page, child: child),
+      child: ColoredBox(
+        color: c.page,
+        // Text styled by hand (no family) takes the family from here.
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(
+            fontFamily: fontFamily,
+            fontFamilyFallback: AppTheme.fallback,
+          ),
+          child: child,
+        ),
+      ),
     );
   }
 }
