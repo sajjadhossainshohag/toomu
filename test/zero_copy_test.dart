@@ -153,6 +153,30 @@ void main() {
     expect(session.zeroCopyNow, isFalse);
   });
 
+  testWidgets('a zero-copy video whose decoder starts on the CPU goes back to copy mode, still in hardware', (
+    tester,
+  ) async {
+    // 1080p decoded on the CPU played late: mpv's direct decoder didn't start and it fell back without a word.
+    await tester.runAsync(() async => settings(saved: {'video_zero_copy_trial': true}));
+    final outputs = <String>[];
+    final session = Get.put(VideoSessionService())
+      ..items.add(h264)
+      ..debugActive = true
+      ..debugOutput = ((vo, hwdec) => outputs.add('$vo $hwdec'));
+    await tester.runAsync(() => session.debugUseOutputFor(h264));
+    expect(session.zeroCopyNow, isTrue);
+    await tester.runAsync(() => session.decoderStarted('no'));
+    expect(outputs.last, 'gpu mediacodec-copy');
+    expect(session.zeroCopyNow, isFalse);
+
+    outputs.clear();
+    await tester.runAsync(() => session.decoderStarted('no'));
+    expect(outputs, isEmpty, reason: 'copy mode on the CPU is left as it is (a codec the phone has no decoder for)');
+    await tester.runAsync(() => session.debugUseOutputFor(h264));
+    await tester.runAsync(() => session.decoderStarted('mediacodec'));
+    expect(session.zeroCopyNow, isTrue, reason: 'a zero-copy start in hardware is kept');
+  });
+
   test('the log says when a video is drawn zero-copy', () {
     expect(VideoSessionService.zeroCopyLabel('mediacodec', zeroCopy: true), 'mediacodec, zero-copy');
     expect(VideoSessionService.zeroCopyLabel('no', zeroCopy: true), 'no');

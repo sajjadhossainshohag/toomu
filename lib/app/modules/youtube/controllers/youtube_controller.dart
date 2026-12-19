@@ -1251,11 +1251,30 @@ class YoutubeController extends GetxController {
           preferred: preferred,
         );
       } else {
-        final fast = await _yt
+        final lookup = _yt
             .fastLinks(id, duration: duration)
             .timeout(const Duration(seconds: 15), onTimeout: () => null)
             .catchError((Object _) => null);
-        if (fast != null) {
+        FastLinks? fast;
+        if (YoutubeProvider.fastLookupFailing) {
+          // Quick lookups have been failing: yt-dlp starts now, and whichever brings links first plays.
+          final early = ytdlp.info(url);
+          final reliable = Completer<YtInfo?>();
+          early.then(reliable.complete, onError: (Object _) {}); // an error: asked again below, where it is shown
+          final first = await Future.any<Object?>([
+            lookup.then<Object?>((f) => f ?? reliable.future),
+            reliable.future,
+          ]);
+          if (first is FastLinks) {
+            fast = first;
+          } else if (first is YtInfo) {
+            debugPrint('[YouTube] quick lookups failing lately: yt-dlp started at once');
+            item = YoutubeStream.pick(first, videoId: id, title: title, preferred: preferred);
+          }
+        } else {
+          fast = await lookup;
+        }
+        if (item == null && fast != null) {
           item = YoutubeStream.pick(
             fast.info,
             videoId: id,
@@ -1266,10 +1285,8 @@ class YoutubeController extends GetxController {
           );
           source =
               'fast lookup (${fast.client}${fast.full ? '' : ', first minute'})';
-        } else {
-          debugPrint(
-            '[YouTube] no fast links work right now; waiting for yt-dlp',
-          );
+        } else if (item == null) {
+          debugPrint('[YouTube] no fast links work right now; waiting for yt-dlp');
         }
         if (item == null) {
           item = YoutubeStream.pick(

@@ -543,8 +543,18 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   @visibleForTesting
   static Future<FastLinks?> Function(String videoId, PrefetchSignal? signal)? lookUpForTest;
 
+  static DateTime? _fastFailedAt;
+
+  /// The last quick lookup found no links (YouTube refused them all, 403) within the last 10 minutes: the
+  /// player starts yt-dlp alongside the next one instead of after it fails (~10 s through its clients).
+  static bool get fastLookupFailing {
+    final at = _fastFailedAt;
+    return at != null && DateTime.now().difference(at) < const Duration(minutes: 10);
+  }
+
   @visibleForTesting
   static void forgetFastLookups() {
+    _fastFailedAt = null;
     _fastCache.clear();
     _fastInFlight.clear();
     _pressed.clear();
@@ -563,6 +573,8 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     Duration? duration,
     PrefetchSignal? signal,
   ) => (lookUpForTest?.call(videoId, signal) ?? _fastLookup(videoId, duration, signal)).then((links) {
+    // A press that scrolled away proves nothing about YouTube.
+    if (signal?.cancelled != true) _fastFailedAt = links == null ? DateTime.now() : null;
     if (links != null) {
       _fastCache[videoId] = (at: DateTime.now(), links: links);
       if (_fastCache.length > 30) {

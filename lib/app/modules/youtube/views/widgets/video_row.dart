@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -7,7 +6,7 @@ import '../../../../core/theme/color_constants.dart';
 import '../../../../core/theme/design_metrics.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../widgets/press_start.dart';
-import '../../../../widgets/track_artwork.dart';
+import '../../../../widgets/yt_thumbnail.dart';
 
 /// A video as a row: thumbnail on the left, title and channel on the right (Up next, a channel's videos).
 class VideoRow extends StatelessWidget {
@@ -39,13 +38,7 @@ class VideoRow extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
-                    CachedNetworkImage(
-                      imageUrl: video.thumbnails.mediumResUrl,
-                      fit: BoxFit.cover,
-                      memCacheWidth: (160 * scale * MediaQuery.devicePixelRatioOf(context)).round(),
-                      placeholder: (_, _) => const ArtworkPlaceholder(size: 160, radius: 0, icon: Icons.smart_display_rounded),
-                      errorWidget: (_, _, _) => const ArtworkPlaceholder(size: 160, radius: 0, icon: Icons.smart_display_rounded),
-                    ),
+                    YtThumbnail(videoId: video.id.value),
                     if (video.duration != null)
                       Positioned(
                         right: 6 * scale,

@@ -24,12 +24,13 @@ abstract class YoutubeLoudness {
     return db == null || db <= 0 ? 0 : -db;
   }
 
-  /// mpv's audio filter for [videoId]: empty when nothing needs changing. The option is named and the gain
-  /// is a plain factor: the phone's mpv refused the short form "volume=-3.95dB" ("No option name near
-  /// '-3.95dB'") and then played with no sound.
-  static String mpvFilter(String? videoId) {
+  /// mpv's `volume` for [videoId] (100 = as it is), set per open so the next video isn't left turned down. The
+  /// player's own volume, not an audio filter: the phone's mpv (0.36, FFmpeg's filters off) has no `volume`
+  /// filter nor `volume-gain`, and a filter that fails to start turned the sound off. The video player never
+  /// sets mpv's volume otherwise (the phone's volume keys work on the system's).
+  static String mpvVolume(String? videoId) {
     final gain = gainDb(videoId);
-    return gain == 0 ? '' : 'lavfi=[volume=volume=${pow(10, gain / 20).toStringAsFixed(4)}]';
+    return gain == 0 ? '100' : (100 * pow(10, gain / 20)).toStringAsFixed(2);
   }
 
   static void clear() => _db.clear();

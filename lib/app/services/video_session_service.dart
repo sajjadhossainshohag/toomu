@@ -413,7 +413,7 @@ class VideoSessionService extends GetxService {
   void Function(String hwdec)? debugHwdec;
 
   @visibleForTesting
-  void Function(String af)? debugAf;
+  void Function(String name, String value)? debugSet;
 
   @visibleForTesting
   void mpvLog(String line) {
@@ -431,11 +431,17 @@ class VideoSessionService extends GetxService {
 
   Future<void> _dropAudioFilter() async {
     debugPrint('[Video] audio filter failed: playing without it, so the sound stays on');
-    final debug = debugAf;
-    if (debug != null) return debug('');
-    final mpv = _player?.platform;
-    if (mpv is! NativePlayer) return;
-    await mpv.setProperty('af', '').catchError((Object e) => debugPrint('[Video] audio filter: $e'));
+    // mpv also turns the audio track off; clearing the filter alone left the video silent, so it is picked again.
+    for (final (name, value) in const [('af', ''), ('aid', 'auto')]) {
+      final debug = debugSet;
+      if (debug != null) {
+        debug(name, value);
+        continue;
+      }
+      final mpv = _player?.platform;
+      if (mpv is! NativePlayer) return;
+      await mpv.setProperty(name, value).catchError((Object e) => debugPrint('[Video] audio filter: $e'));
+    }
   }
 
   Future<void> _softwareDecode() async {
@@ -547,6 +553,7 @@ class VideoSessionService extends GetxService {
     try {
       final codec = await mpv.getProperty('video-codec');
       final hw = await mpv.getProperty('hwdec-current');
+      await decoderStarted(hw);
       final fps = await readFps();
       debugPrint('[Video] decoding ${codec.split(' ').first} ${player.state.width}x${player.state.height}'
           '${fps == null ? '' : ' ${VideoFrameRate.label(fps)} fps'} with '
@@ -554,6 +561,18 @@ class VideoSessionService extends GetxService {
     } catch (e) {
       debugPrint('[Video] decoder unknown: $e');
     }
+  }
+
+  /// mpv's decoder for the open video is known ([hwdec] = `hwdec-current`). A zero-copy video that came up on
+  /// the CPU (mpv's direct decoder didn't start, and it fell back without a word: 1080p then played late) goes
+  /// back to copy mode, which decodes in hardware.
+  @visibleForTesting
+  Future<void> decoderStarted(String hwdec) async {
+    if (!_zeroCopyNow || (hwdec.isNotEmpty && hwdec != 'no') || _softwareNow) return;
+    debugPrint('[Video] zero-copy decoder did not start: copy mode for this video');
+    _zeroCopyNow = false;
+    _markHardwareVideo();
+    await _useOutput(ZeroCopy.copyOutput, _androidHwdecNow);
   }
 
   /// The playing video's own frame rate (mpv's, from the file or measured), or null before it is known. Kept in
@@ -723,11 +742,12 @@ class VideoSessionService extends GetxService {
       if (hwdec != null && !Platform.isAndroid) {
         await mpv.setProperty('hwdec', hwdec).catchError((Object e) => debugPrint('[Video] hwdec: $e'));
       }
-      // YouTube's loudness normalization: a loud video is turned down to YouTube's level, as in its app.
-      // Set per open (mpv keeps filters for later files), so other videos play as they are.
-      await mpv
-          .setProperty('af', YoutubeLoudness.mpvFilter(item.youtubeId))
-          .catchError((Object e) => debugPrint('[Video] loudness: $e'));
+      // YouTube's loudness normalization: a loud video is turned down to YouTube's level, as in its app, with
+      // the player's volume (the phone's mpv has no volume filter). Set per open, so other videos play as they
+      // are; `af` is cleared too, as builds before this one left a loudness filter there.
+      for (final (name, value) in [('af', ''), ('volume', YoutubeLoudness.mpvVolume(item.youtubeId))]) {
+        await mpv.setProperty(name, value).catchError((Object e) => debugPrint('[Video] loudness: $e'));
+      }
       try {
         // mpv keeps sub-files for every later file, so it is reset per open.
         await mpv.command(['change-list', 'sub-files', 'clr', '']);

@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -16,11 +15,11 @@ import '../../../widgets/app_header.dart';
 import '../../../widgets/app_search_field.dart';
 import '../../../widgets/press_start.dart';
 import '../../../widgets/top_fade.dart';
-import '../../../widgets/track_artwork.dart';
 import '../../browser/address.dart';
 import '../../youtube/controllers/youtube_controller.dart';
 import '../../youtube/views/widgets/home_sections.dart';
 import '../controllers/home_controller.dart';
+import '../../../widgets/yt_thumbnail.dart';
 
 class HomeHubView extends GetView<HomeController> {
   const HomeHubView({super.key});
@@ -113,14 +112,7 @@ class _ContinueWatching extends StatelessWidget {
                             child: Stack(
                               fit: StackFit.expand,
                               children: <Widget>[
-                                CachedNetworkImage(
-                                  imageUrl: video.thumbnails.mediumResUrl,
-                                  fit: BoxFit.cover,
-                                  memCacheWidth: (160 * scale * MediaQuery.devicePixelRatioOf(context)).round(),
-                                  placeholder: (_, _) => const ArtworkPlaceholder(size: 160, radius: 0, icon: Icons.smart_display_rounded),
-                                  errorWidget: (_, _, _) =>
-                                      const ArtworkPlaceholder(size: 160, radius: 0, icon: Icons.smart_display_rounded),
-                                ),
+                                YtThumbnail(videoId: video.id.value),
                                 Align(
                                   alignment: Alignment.bottomCenter,
                                   child: LinearProgressIndicator(

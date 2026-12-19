@@ -66,10 +66,11 @@ void main() {
 
   testWidgets('a video whose audio filter fails to start gets its sound back', (tester) async {
     final (s, _) = await session(tester);
-    final af = <String>[];
-    s.debugAf = af.add;
+    final set = <String>[];
+    s.debugSet = (name, value) => set.add('$name=$value');
     logged(() => s.mpvLog('[mpv] error cplayer: Audio filter initialized failed!'));
-    expect(af, [''], reason: 'mpv turns the sound off when its audio filter fails');
+    expect(set, ['af=', 'aid=auto'], reason: 'mpv turns the audio track off when its filter fails: clearing the filter '
+        'alone left the video silent, the track has to be picked again');
   });
 
   testWidgets('one timestamp warning after a seek keeps hardware decoding', (tester) async {

@@ -1,6 +1,4 @@
-import 'dart:math' as math;
 
-import 'package:cached_network_image/cached_network_image.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -9,7 +7,7 @@ import '../../../../core/theme/color_constants.dart';
 import '../../../../core/theme/design_metrics.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../widgets/press_start.dart';
-import '../../../../widgets/track_artwork.dart';
+import '../../../../widgets/yt_thumbnail.dart';
 
 class VideoCard extends StatelessWidget {
   const VideoCard({
@@ -55,17 +53,9 @@ class VideoCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
-                  CachedNetworkImage(
-                    imageUrl: video.thumbnails.highResUrl,
-                    fit: BoxFit.cover,
-                    // Decoded at most 720 px wide (~1.2 MB per card), the size YouTube serves its feed in; the
-                    // 1280 px original at screen width took 2.6–3.5 MB.
-                    memCacheWidth: math.min(720,(MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round()),
-                    placeholder: (_, _) =>
-                        const ArtworkPlaceholder(size: 375, radius: 0, icon: Icons.smart_display_rounded),
-                    errorWidget: (_, _, _) =>
-                        const ArtworkPlaceholder(size: 375, radius: 0, icon: Icons.smart_display_rounded),
-                  ),
+                  // The 1280 px picture, decoded at the card's width up to 1088 px (~4.7 MB at most; 720 px
+                  // looked soft across a 1080 px screen).
+                  YtThumbnail(videoId: video.id.value, placeholderSize: 375, maxDecodeWidth: 1088),
                   if (video.duration != null)
                     Positioned(
                       right: 10 * scale,

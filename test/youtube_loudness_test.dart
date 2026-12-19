@@ -15,21 +15,22 @@ void main() {
   test('a loud YouTube video is turned down by its loudness, as YouTube does', () {
     YoutubeLoudness.remember('loudvideo01', loud);
     expect(YoutubeLoudness.gainDb('loudvideo01'), -6.2);
-    expect(YoutubeLoudness.mpvFilter('loudvideo01'), 'lavfi=[volume=volume=0.4898]');
+    expect(YoutubeLoudness.mpvVolume('loudvideo01'), '48.98');
   });
 
-  test('a loud YouTube Music video keeps its sound: the filter names its option, as the phone\'s mpv needs', () {
-    // The phone's mpv refused "volume=-3.95dB" ("No option name near '-3.95dB'") and played with no sound.
+  test('a loud YouTube video keeps its sound: it is turned down with the player\'s volume, not an audio filter', () {
+    // The phone's mpv (0.36, FFmpeg filters off) has no "volume" filter: "No such filter: 'volume'", the audio
+    // chain failed and the video played with no sound.
     YoutubeLoudness.remember('musicvideo1', '{"playerConfig":{"audioConfig":{"loudnessDb":3.95}}}');
-    expect(YoutubeLoudness.mpvFilter('musicvideo1'), 'lavfi=[volume=volume=0.6346]');
+    expect(YoutubeLoudness.mpvVolume('musicvideo1'), '63.46');
   });
 
   test('a quiet video is not boosted, and an unknown one is left as it is', () {
     YoutubeLoudness.remember('quietvideo1', '{"playerConfig":{"audioConfig":{"loudnessDb":-4.5}}}');
     expect(YoutubeLoudness.gainDb('quietvideo1'), 0);
-    expect(YoutubeLoudness.mpvFilter('quietvideo1'), '');
-    expect(YoutubeLoudness.mpvFilter('neverseen01'), '');
-    expect(YoutubeLoudness.mpvFilter(null), '');
+    expect(YoutubeLoudness.mpvVolume('quietvideo1'), '100');
+    expect(YoutubeLoudness.mpvVolume('neverseen01'), '100', reason: 'the last loud video\'s volume is undone');
+    expect(YoutubeLoudness.mpvVolume(null), '100');
   });
 
   test("the lookup's player answers are read for their loudness", () async {

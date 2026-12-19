@@ -14,6 +14,7 @@ import '../../../core/utils/description_parts.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../routes/app_pages.dart';
 import '../../../widgets/option_sheet.dart';
+import '../../../widgets/yt_thumbnail.dart';
 import '../../youtube/controllers/youtube_controller.dart';
 import '../controllers/video_playback_controller.dart';
 import '../controllers/watch_details_controller.dart';
@@ -356,12 +357,7 @@ class LinkedVideoCard extends StatelessWidget {
                 child: SizedBox(
                   width: thumbWidth,
                   height: thumbWidth * 9 / 16,
-                  child: CachedNetworkImage(
-                    imageUrl: 'https://i.ytimg.com/vi/$videoId/mqdefault.jpg',
-                    fit: BoxFit.cover,
-                    memCacheWidth: (thumbWidth * MediaQuery.devicePixelRatioOf(context)).round(),
-                    errorWidget: (_, _, _) => ColoredBox(color: ink.withValues(alpha: 0.08)),
-                  ),
+                  child: YtThumbnail(videoId: videoId, placeholderSize: 104),
                 ),
               ),
               SizedBox(width: 12 * scale),
