@@ -107,7 +107,9 @@ void main() {
     final c = OpenFiles.countNow(dir: dir.path, limits: limits.path);
     expect(c.open, 900);
     expect(c.limit, 1024);
-    expect(c.kind('sync_file'), closeTo(450, 30));
-    expect(c.kind('socket'), closeTo(450, 30));
+    // An estimate from 400 of the 900 links, in whatever order the disk lists them: about ±17 typically, so a
+    // ±30 bound failed now and then on CI (416). 10 % still catches a wrong count or a skewed sample.
+    expect(c.kind('sync_file'), closeTo(450, 90));
+    expect(c.kind('socket'), closeTo(450, 90));
   }, skip: Platform.isWindows);
 }
