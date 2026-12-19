@@ -75,6 +75,10 @@ abstract class AppConstants {
 
   /// Quality last picked in the player for YouTube streams (720, 1080…).
   static const kStreamQuality = 'stream_quality';
+
+  /// The video player's aspect (VideoFit.name) and pinch zoom (1..4), kept between videos.
+  static const kVideoFit = 'video_fit';
+  static const kVideoZoom = 'video_zoom';
   static const kDownloadQuality = 'download_quality';
 
   /// Data saver: Auto / Always / Off (DataSaverMode.name).

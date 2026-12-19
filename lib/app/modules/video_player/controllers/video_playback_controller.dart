@@ -125,8 +125,25 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   final controlsVisible = true.obs;
   final locked = false.obs;
-  final fit = VideoFit.fit.obs;
-  final zoom = 1.0.obs;
+  // The aspect and pinch zoom last picked carry over to the next video and the next time the player opens.
+  final fit = _savedFit().obs;
+  final zoom = _savedZoom().obs;
+
+  static StorageService? get _store => Get.isRegistered<StorageService>() ? StorageService.to : null;
+
+  static VideoFit _savedFit() {
+    final name = _store?.read<String>(AppConstants.kVideoFit);
+    return VideoFit.values.firstWhere((f) => f.name == name, orElse: () => VideoFit.fit);
+  }
+
+  static double _savedZoom() => (_store?.read<num>(AppConstants.kVideoZoom)?.toDouble() ?? 1.0).clamp(1.0, 4.0);
+
+  void _saveView() {
+    final store = _store;
+    if (store == null) return;
+    unawaited(store.write(AppConstants.kVideoFit, fit.value.name));
+    unawaited(store.write(AppConstants.kVideoZoom, zoom.value));
+  }
 
   final feedback = Rxn<GestureFeedback>();
   final seekPreview = Rxn<Duration>();
@@ -507,7 +524,6 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     _chaptersFor = null;
     _chaptersRank = 0;
     _chaptersReadFor = null;
-    zoom.value = 1;
     final resolve = _resolve;
     if (resolve != null) {
       _resolve = null;
@@ -815,6 +831,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   void cycleFit() {
     fit.value = VideoFit.values[(fit.value.index + 1) % VideoFit.values.length];
     zoom.value = 1;
+    _saveView();
     _flash(fit.value.icon, fit.value.label);
     showControls();
   }
@@ -1457,6 +1474,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   }
 
   void onScaleEnd(ScaleEndDetails d) {
+    if (_drag == _Drag.zoom) _saveView();
     if (_drag == _Drag.dismiss) {
       final p = panel;
       if (p == null) {
