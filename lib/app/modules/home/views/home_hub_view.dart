@@ -53,7 +53,7 @@ class HomeHubView extends GetView<HomeController> {
         Expanded(
           child: TopFade(
             child: ListView(
-              padding: EdgeInsets.only(bottom: 24 * scale),
+              padding: EdgeInsets.only(bottom: 24 * scale + context.navInset),
               children: const <Widget>[SiteIconsRow(), ActiveDownloadsBar(), _ContinueWatching(), _ShareTip()],
             ),
           ),

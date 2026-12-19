@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:toomu/app/core/utils/feed_preview_rules.dart';
+import 'package:toomu/app/core/utils/host_os.dart';
+import 'package:toomu/app/data/models/video_item.dart';
+import 'package:toomu/app/services/video_session_service.dart';
 import 'package:toomu/app/modules/youtube/controllers/feed_preview_controller.dart';
 import 'package:toomu/app/modules/youtube/views/widgets/feed_preview_view.dart';
 
@@ -111,5 +114,35 @@ void main() {
     await tester.pump();
     expect(c.playingId, isNull);
     expect(player.stops, 1);
+  });
+
+  testWidgets('after a watched video is closed, the feed plays previews again (its list outlives the player)', (
+    tester,
+  ) async {
+    HostOs.override = 'windows'; // no Wi-Fi check on a PC
+    addTearDown(() => HostOs.override = null);
+    player = _Player();
+    final session = Get.put(VideoSessionService());
+    session.items.add(const VideoItem(uri: 'https://v/a.mp4', title: 'Watched before'));
+    session.debugActive = true; // the player screen is open
+    final c = Get.put(FeedPreviewController(player: player, link: (id) async => 'https://v/$id'));
+    addTearDown(Get.reset);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: SizedBox(height: 300, child: FeedPreviewView(videoId: 'first'))),
+      ),
+    );
+    c.scrollStopped(view);
+    await tester.pump(FeedPreviewRules.settle);
+    await tester.pump();
+    expect(player.played, isEmpty, reason: 'a video is open');
+
+    session.debugActive = false; // closed (as stop() ends it): the list of items stays, the session is over
+    expect(session.items, isNotEmpty);
+    await tester.pump();
+    c.scrollStopped(view);
+    await tester.pump(FeedPreviewRules.settle);
+    await tester.pump();
+    expect(player.played, ['https://v/first']);
   });
 }

@@ -13,6 +13,8 @@ class HomeView extends GetView<HomeController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // The bar floats over the pages, like Instagram's: they show through around and under it.
+      extendBody: true,
       // Nav pages switch from the bottom bar only; swiping is for the tabs
       // inside a page. Each page is kept alive (scroll positions survive).
       body: PageView.builder(

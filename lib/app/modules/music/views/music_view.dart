@@ -160,7 +160,7 @@ class _SongList extends GetView<MusicController> {
       );
     }
     return ListView.builder(
-      padding: EdgeInsets.only(top: 12 * scale, bottom: 24 * scale),
+      padding: EdgeInsets.only(top: 12 * scale, bottom: 24 * scale + context.navInset),
       itemCount: tracks.length + 1,
       itemBuilder: (_, i) {
         if (i == 0) {
@@ -221,7 +221,7 @@ class _AlbumGrid extends GetView<MusicController> {
         16 * scale,
         16 * scale,
         16 * scale,
-        24 * scale,
+        24 * scale + context.navInset,
       ),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
@@ -261,7 +261,7 @@ class _CollectionList extends GetView<MusicController> {
     return ListView.builder(
       padding: EdgeInsets.only(
         top: 12 * context.scale,
-        bottom: 24 * context.scale,
+        bottom: 24 * context.scale + context.navInset,
       ),
       itemCount: items.length,
       itemBuilder: (_, i) => CollectionRow(

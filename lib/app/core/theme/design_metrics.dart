@@ -23,6 +23,10 @@ class DesignMetrics {
 extension DesignContext on BuildContext {
   double get scale => DesignMetrics.scaleOf(this);
 
+  /// Room to leave under a tab's list: the floating bottom bar (and mini player) draw over the page, so its
+  /// last rows can scroll up above them.
+  double get navInset => MediaQuery.paddingOf(this).bottom;
+
   /// Reads the active Theme (not the platform) so the manual theme mode wins.
   bool get isDark => Theme.of(this).brightness == Brightness.dark;
 }

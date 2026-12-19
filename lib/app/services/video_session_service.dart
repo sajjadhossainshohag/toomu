@@ -50,6 +50,10 @@ class VideoSessionService extends GetxService {
 
   /// A video is loaded (player screen open, or playing in the background).
   bool _active = false;
+
+  /// [_active] to watch: the YouTube feed's preview waits while a video is open, minimized or playing on.
+  /// ([items] isn't it: the list outlives the session.)
+  final sessionOpen = false.obs;
   bool private = false; // private folder: nothing of it may outlive the player or show outside the PIN
 
   final items = <VideoItem>[].obs;
@@ -149,6 +153,7 @@ class VideoSessionService extends GetxService {
     index.value = args.index.clamp(0, args.items.length - 1);
     _ensurePlayer();
     _active = true;
+    sessionOpen.value = true;
     newVideoChoices();
     player.setRate(1.0);
     player.setAudioTrack(AudioTrack.auto());
@@ -266,7 +271,7 @@ class VideoSessionService extends GetxService {
   }
 
   @visibleForTesting
-  set debugActive(bool on) => _active = on;
+  set debugActive(bool on) => sessionOpen.value = _active = on;
 
   /// mpv's video is off (audio only). Kept after a video ends: mpv keeps it for the next file.
   bool _videoOff = false;
@@ -839,6 +844,7 @@ class VideoSessionService extends GetxService {
   void _endSession() {
     if (!_active) return;
     _active = false;
+    sessionOpen.value = false;
     for (final f in onSessionEnd.toList()) {
       f();
     }

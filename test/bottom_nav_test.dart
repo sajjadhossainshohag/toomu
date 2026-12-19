@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:toomu/app/core/theme/app_theme.dart';
+import 'package:toomu/app/core/theme/design_metrics.dart';
 import 'package:toomu/app/widgets/app_bottom_nav.dart';
 
 const _items = [
@@ -56,5 +57,33 @@ void main() {
 
     await tester.tap(find.byTooltip('Music'));
     expect(tapped, 3);
+  });
+
+  testWidgets('the bar floats see-through over the page, with no black strip, and the last row scrolls above it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark,
+      home: Scaffold(
+        extendBody: true,
+        body: Builder(
+          builder: (context) => ListView(
+            padding: EdgeInsets.only(bottom: context.navInset),
+            children: [for (var i = 0; i < 30; i++) SizedBox(height: 60, child: Text('row $i'))],
+          ),
+        ),
+        bottomNavigationBar: AppBottomNav(items: _items, index: 1, onTap: (_) {}),
+      ),
+    ));
+    expect(find.byType(BackdropFilter), findsOneWidget, reason: 'the page shows blurred through the bar');
+    final bar = tester.getRect(find.byKey(AppBottomNav.barKey));
+    expect(tester.getRect(find.text('row 12')).top, greaterThan(bar.top - 60), reason: 'rows run under the bar');
+
+    await tester.drag(find.byType(ListView), const Offset(0, -5000));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.text('row 29')).bottom, lessThanOrEqualTo(bar.top), reason: 'the last row clears the bar');
   });
 }

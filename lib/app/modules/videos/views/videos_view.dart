@@ -112,7 +112,7 @@ class _Folders extends GetView<VideosController> {
     return ListView.builder(
       padding: EdgeInsets.only(
         top: 10 * context.scale,
-        bottom: 24 * context.scale,
+        bottom: 24 * context.scale + context.navInset,
       ),
       itemCount: folders.length,
       itemBuilder: (_, i) => VideoFolderRow(
@@ -130,7 +130,7 @@ class _AllVideos extends GetView<VideosController> {
     return ListView.builder(
       padding: EdgeInsets.only(
         top: 6 * context.scale,
-        bottom: 24 * context.scale,
+        bottom: 24 * context.scale + context.navInset,
       ),
       itemCount: list.length,
       itemBuilder: (_, i) => VideoTile(

@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
@@ -48,59 +50,59 @@ class AppBottomNav extends StatelessWidget {
       top: false,
       child: Padding(
         padding: EdgeInsets.fromLTRB(20 * scale, 4 * scale, 20 * scale, 10 * scale),
-        child: Container(
+        child: ClipRRect(
           key: barKey,
-          height: height,
-          padding: EdgeInsets.all(6 * scale),
-          decoration: BoxDecoration(
-            color: dark ? const Color(0xFF1E1E22) : ColorConstants.surfaceOn(dark),
-            borderRadius: BorderRadius.circular(height / 2),
-            border: Border.all(color: ink.withValues(alpha: dark ? 0.08 : 0.06)),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: ColorConstants.black.withValues(alpha: dark ? 0.45 : 0.12),
-                blurRadius: 20 * scale,
-                offset: Offset(0, 6 * scale),
+          borderRadius: BorderRadius.circular(height / 2),
+          // See-through like Instagram's: the page shows blurred under the bar.
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: Container(
+              height: height,
+              padding: EdgeInsets.all(6 * scale),
+              decoration: BoxDecoration(
+                color: (dark ? const Color(0xFF1E1E22) : ColorConstants.white).withValues(alpha: dark ? 0.72 : 0.8),
+                borderRadius: BorderRadius.circular(height / 2),
+                border: Border.all(color: ink.withValues(alpha: dark ? 0.1 : 0.08)),
               ),
-            ],
-          ),
-          child: LayoutBuilder(
-            builder: (context, c) {
-              final slot = c.maxWidth / items.length;
-              return Stack(
-                children: <Widget>[
-                  // The picked tab's pill, sliding from tab to tab.
-                  AnimatedPositioned(
-                    duration: _motion,
-                    curve: Curves.easeOutCubic,
-                    left: slot * index,
-                    top: 0,
-                    bottom: 0,
-                    width: slot,
-                    child: Container(
-                      key: pillKey,
-                      decoration: BoxDecoration(
-                        color: ink.withValues(alpha: dark ? 0.13 : 0.08),
-                        borderRadius: BorderRadius.circular(height / 2),
-                      ),
-                    ),
-                  ),
-                  Row(
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final slot = c.maxWidth / items.length;
+                  return Stack(
                     children: <Widget>[
-                      for (int i = 0; i < items.length; i++)
-                        Expanded(
-                          child: _NavSlot(
-                            item: items[i],
-                            active: i == index,
-                            badge: i < badges.length ? badges[i] : 0,
-                            onTap: () => onTap(i),
+                      // The picked tab's pill, sliding from tab to tab.
+                      AnimatedPositioned(
+                        duration: _motion,
+                        curve: Curves.easeOutCubic,
+                        left: slot * index,
+                        top: 0,
+                        bottom: 0,
+                        width: slot,
+                        child: Container(
+                          key: pillKey,
+                          decoration: BoxDecoration(
+                            color: ink.withValues(alpha: dark ? 0.13 : 0.08),
+                            borderRadius: BorderRadius.circular(height / 2),
                           ),
                         ),
+                      ),
+                      Row(
+                        children: <Widget>[
+                          for (int i = 0; i < items.length; i++)
+                            Expanded(
+                              child: _NavSlot(
+                                item: items[i],
+                                active: i == index,
+                                badge: i < badges.length ? badges[i] : 0,
+                                onTap: () => onTap(i),
+                              ),
+                            ),
+                        ],
+                      ),
                     ],
-                  ),
-                ],
-              );
-            },
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),
@@ -161,7 +163,11 @@ class _NavSlot extends StatelessWidget {
                       child: Text(
                         '$badge',
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 10 * scale, fontWeight: FontWeight.w800, color: ColorConstants.white),
+                        style: TextStyle(
+                          fontSize: 10 * scale,
+                          fontWeight: FontWeight.w800,
+                          color: ColorConstants.white,
+                        ),
                       ),
                     ),
                   ),

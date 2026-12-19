@@ -81,7 +81,7 @@ class FeedPreviewController extends GetxController with WidgetsBindingObserver {
       _workers.addAll([ever(yt.searchOpen, (_) => check()), ever(yt.searching, (_) => check())]);
     }
     if (Get.isRegistered<HomeController>()) _workers.add(ever(Get.find<HomeController>().tabIndex, (_) => check()));
-    if (Get.isRegistered<VideoSessionService>()) _workers.add(ever(VideoSessionService.to.items, (_) => check()));
+    if (Get.isRegistered<VideoSessionService>()) _workers.add(ever(VideoSessionService.to.sessionOpen, (_) => check()));
     check();
   }
 
@@ -94,7 +94,7 @@ class FeedPreviewController extends GetxController with WidgetsBindingObserver {
       final i = Get.find<HomeController>().tabIndex.value;
       if (i < 0 || i >= HomeTabs.all.length || HomeTabs.all[i].id != HomeTabs.youtube) return false;
     }
-    if (Get.isRegistered<VideoSessionService>() && VideoSessionService.to.items.isNotEmpty) return false;
+    if (Get.isRegistered<VideoSessionService>() && VideoSessionService.to.sessionOpen.value) return false;
     return true;
   }
 
@@ -158,7 +158,7 @@ class FeedPreviewController extends GetxController with WidgetsBindingObserver {
     if (override != null) return override();
     if (!_resumed || !_visible.value) return false;
     // A video open or minimized: its decoder is busy, and two pictures would move at once.
-    if (Get.isRegistered<VideoSessionService>() && VideoSessionService.to.items.isNotEmpty) return false;
+    if (Get.isRegistered<VideoSessionService>() && VideoSessionService.to.sessionOpen.value) return false;
     if (!Get.isRegistered<DataSaverService>()) return HostOs.isWindows;
     final d = DataSaverService.to;
     return FeedPreviewRules.allowed(network: d.network.value, metered: d.metered.value, windows: HostOs.isWindows);
@@ -188,8 +188,10 @@ class FeedPreviewController extends GetxController with WidgetsBindingObserver {
     final url = await (_linkOverride ?? _link)(id);
     if (gen != _generation || url == null || !_allowed) {
       if (gen == _generation) playingId = null;
+      if (url == null) debugPrint('[Preview] $id: no small stream (quick lookup found none)');
       return;
     }
+    debugPrint('[Preview] $id playing');
     _showingSub ??= player.showing.listen((on) => showing.value = on ? playingId : null);
     await player.play(url);
   }

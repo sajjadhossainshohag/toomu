@@ -239,7 +239,7 @@ class _HomeFeed extends GetView<YoutubeController> {
                 Obx(() {
                   if (controller.feedLoading.value) {
                     return SliverPadding(
-                      padding: EdgeInsets.fromLTRB(0, 4 * scale, 0, 24 * scale),
+                      padding: EdgeInsets.fromLTRB(0, 4 * scale, 0, 24 * scale + context.navInset),
                       sliver: SliverList.separated(
                         itemCount: 3,
                         separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
@@ -266,7 +266,7 @@ class _HomeFeed extends GetView<YoutubeController> {
                   final shelf = shorts.isNotEmpty && items.isNotEmpty ? 1 : 0;
                   return SliverPadding(
                     // Full width, like YouTube's feed: the pictures run edge to edge.
-                    padding: EdgeInsets.fromLTRB(0, 4 * scale, 0, 24 * scale),
+                    padding: EdgeInsets.fromLTRB(0, 4 * scale, 0, 24 * scale + context.navInset),
                     sliver: SliverList.separated(
                       itemCount: items.length + shelf + (controller.feedLoadingMore.value ? 1 : 0),
                       separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
@@ -392,7 +392,7 @@ class _SearchResults extends GetView<YoutubeController> {
           child: Obx(() {
             if (controller.loading.value) {
               return ListView.separated(
-                padding: EdgeInsets.fromLTRB(0, 12 * scale, 0, 24 * scale),
+                padding: EdgeInsets.fromLTRB(0, 12 * scale, 0, 24 * scale + context.navInset),
                 itemCount: 3,
                 separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
                 itemBuilder: (_, _) => const VideoSkeleton(),
@@ -422,7 +422,7 @@ class _SearchResults extends GetView<YoutubeController> {
                 return false;
               },
               child: ListView.separated(
-                padding: EdgeInsets.fromLTRB(0, 12 * scale, 0, 24 * scale),
+                padding: EdgeInsets.fromLTRB(0, 12 * scale, 0, 24 * scale + context.navInset),
                 itemCount: controller.results.length + (controller.loadingMore.value ? 1 : 0),
                 separatorBuilder: (_, _) => SizedBox(height: 16 * scale),
                 itemBuilder: (_, i) {

@@ -83,7 +83,7 @@ class DownloadsView extends GetView<DownloadsController> {
                 index: controller.tab,
                 count: 2,
                 itemBuilder: (_, i) =>
-                    Obx(() => _list(i == 0 ? controller.active : controller.completed, active: i == 0)),
+                    Obx(() => _list(context, i == 0 ? controller.active : controller.completed, active: i == 0)),
               ),
             ),
           ],
@@ -105,7 +105,7 @@ class DownloadsView extends GetView<DownloadsController> {
     }
     return TopFade(
       child: ListView.builder(
-        padding: EdgeInsets.fromLTRB(8 * scale, 8 * scale, 8 * scale, 24 * scale),
+        padding: EdgeInsets.fromLTRB(8 * scale, 8 * scale, 8 * scale, 24 * scale + context.navInset),
         itemCount: hits.length,
         itemBuilder: (_, i) {
           final h = hits[i];
@@ -134,8 +134,8 @@ class DownloadsView extends GetView<DownloadsController> {
     );
   }
 
-  Widget _list(List<DownloadTask> items, {required bool active}) {
-    final double scale = Get.context!.scale;
+  Widget _list(BuildContext context, List<DownloadTask> items, {required bool active}) {
+    final double scale = context.scale;
     if (items.isEmpty) {
       return EmptyState(
         icon: active ? Icons.cloud_download_rounded : Icons.download_done_rounded,
@@ -149,7 +149,7 @@ class DownloadsView extends GetView<DownloadsController> {
     }
     return TopFade(
       child: ListView.separated(
-        padding: EdgeInsets.fromLTRB(16 * scale, 16 * scale, 16 * scale, 24 * scale),
+        padding: EdgeInsets.fromLTRB(16 * scale, 16 * scale, 16 * scale, 24 * scale + context.navInset),
         itemCount: items.length,
         separatorBuilder: (_, _) => SizedBox(height: 10 * scale),
         itemBuilder: (_, i) => DownloadTile(
