@@ -77,8 +77,34 @@ void main() {
     ytdlp.answers['bbbbbbbbbbb']!.complete(_info('bbbbbbbbbbb'));
     final item = await second.timeout(const Duration(seconds: 1));
     expect(item.uri, contains('137'), reason: "plays yt-dlp's links without waiting for the quick lookup to fail");
-    expect(fast['bbbbbbbbbbb']!.isCompleted, isFalse);
-    fast['bbbbbbbbbbb']!.complete(null);
+  });
+
+  test('while quick lookups fail they are not tried for every video, only again every 2 minutes', () async {
+    var now = DateTime(2026, 12, 19, 23);
+    YoutubeProvider.clock = () => now;
+    addTearDown(() => YoutubeProvider.clock = DateTime.now);
+    final yt = YoutubeController();
+    final first = yt.resolveStream('aaaaaaaaaaa', 'A');
+    await pumpEventQueue();
+    fast['aaaaaaaaaaa']!.complete(null);
+    await pumpEventQueue();
+    ytdlp.answers['aaaaaaaaaaa']!.complete(_info('aaaaaaaaaaa'));
+    await first;
+
+    now = now.add(const Duration(seconds: 30));
+    final second = yt.resolveStream('bbbbbbbbbbb', 'B');
+    await pumpEventQueue();
+    expect(fast.keys, ['aaaaaaaaaaa'], reason: 'three refused lookups ran beside yt-dlp for every video (14 s start)');
+    ytdlp.answers['bbbbbbbbbbb']!.complete(_info('bbbbbbbbbbb'));
+    await second;
+
+    now = now.add(const Duration(minutes: 2));
+    final third = yt.resolveStream('ccccccccccc', 'C');
+    await pumpEventQueue();
+    expect(fast.keys, contains('ccccccccccc'), reason: 'tried again now and then, in case they work again');
+    ytdlp.answers['ccccccccccc']!.complete(_info('ccccccccccc'));
+    await third;
+    fast['ccccccccccc']!.complete(null);
   });
 
   test('a quick lookup that works again makes yt-dlp wait for it again', () async {
@@ -90,6 +116,8 @@ void main() {
     ytdlp.answers['aaaaaaaaaaa']!.complete(_info('aaaaaaaaaaa'));
     await first;
 
+    YoutubeProvider.clock = () => DateTime.now().add(const Duration(minutes: 3));
+    addTearDown(() => YoutubeProvider.clock = DateTime.now);
     final second = yt.resolveStream('bbbbbbbbbbb', 'B');
     await pumpEventQueue();
     fast['bbbbbbbbbbb']!.complete(FastLinks(_info('bbbbbbbbbbb'), 'visionos', full: true));

@@ -35,9 +35,7 @@ class VideoPage implements FeedPage {
   @override
   Future<VideoPage?> nextPage() async {
     final next = await _list.nextPage();
-    return next == null
-        ? null
-        : VideoPage._(YoutubeProvider._toVideos(next), next);
+    return next == null ? null : VideoPage._(YoutubeProvider._toVideos(next), next);
   }
 }
 
@@ -56,11 +54,7 @@ abstract class WatchSource {
 /// What a channel page shows.
 abstract class ChannelSource {
   Future<Channel> channel(ChannelId id);
-  Future<VideosPage> uploads(
-    ChannelId id, {
-    required bool shorts,
-    required VideoSorting sort,
-  });
+  Future<VideosPage> uploads(ChannelId id, {required bool shorts, required VideoSorting sort});
 }
 
 class VideosPage {
@@ -94,10 +88,7 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   /// library's `search()` throws a FormatException on some "Streamed …"
   /// upload dates, which broke whole result pages.
   Future<VideoPage> search(String query) async {
-    final list = await _yt.search.searchContent(
-      query,
-      filter: TypeFilters.video,
-    );
+    final list = await _yt.search.searchContent(query, filter: TypeFilters.video);
     return VideoPage._(_toVideos(list), list);
   }
 
@@ -142,19 +133,9 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   Future<Channel> channel(ChannelId id) => _yt.channels.get(id);
 
   @override
-  Future<VideosPage> uploads(
-    ChannelId id, {
-    required bool shorts,
-    required VideoSorting sort,
-  }) async {
+  Future<VideosPage> uploads(ChannelId id, {required bool shorts, required VideoSorting sort}) async {
     if (shorts) {
-      return _videosPage(
-        await _yt.channels.getUploadsFromPage(
-          id,
-          videoSorting: sort,
-          videoType: VideoType.shorts,
-        ),
-      );
+      return _videosPage(await _yt.channels.getUploadsFromPage(id, videoSorting: sort, videoType: VideoType.shorts));
     }
     // youtube_explode 3.1.0 reads YouTube's current items ("lockupViewModel") at paths YouTube doesn't use:
     // every title came back empty and every length 0:00. Same page, read with our own lockup parser.
@@ -168,11 +149,7 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     );
     // ~1 MB of page: read off the UI thread.
     final data = await parseOffThread(html, initialData);
-    final channel =
-        ((data['metadata'] as Map?)?['channelMetadataRenderer']
-                as Map?)?['title']
-            as String? ??
-        '';
+    final channel = ((data['metadata'] as Map?)?['channelMetadataRenderer'] as Map?)?['title'] as String? ?? '';
     return _uploadsPage(data, id, channel);
   }
 
@@ -180,13 +157,7 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     final (videos, next) = channelUploads(json, id, channel);
     return VideosPage(
       videos,
-      next == null
-          ? null
-          : () async => _uploadsPage(
-              await _http.sendContinuation('browse', next),
-              id,
-              channel,
-            ),
+      next == null ? null : () async => _uploadsPage(await _http.sendContinuation('browse', next), id, channel),
     );
   }
 
@@ -197,16 +168,11 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     if (end < 0) {
       throw const FormatException('No ytInitialData on the channel page');
     }
-    return jsonDecode(html.substring(start + marker.length, end))
-        as Map<String, dynamic>;
+    return jsonDecode(html.substring(start + marker.length, end)) as Map<String, dynamic>;
   }
 
   // On a channel's own page an item's one metadata row is [views, age], with a collaboration's channels first.
-  static (List<Video>, String?) channelUploads(
-    Object? json,
-    ChannelId id,
-    String channel,
-  ) {
+  static (List<Video>, String?) channelUploads(Object? json, ChannelId id, String channel) {
     final videos = <Video>[];
     final seen = <String>{};
     String? next;
@@ -221,16 +187,13 @@ class YoutubeProvider implements WatchSource, ChannelSource {
         final v = AccountFeed.videoOf(j);
         if (v == null || !seen.add(v.id.value)) return;
         final rows =
-            ((((lockup['metadata'] as Map?)?['lockupMetadataViewModel']
-                            as Map?)?['metadata']
+            ((((lockup['metadata'] as Map?)?['lockupMetadataViewModel'] as Map?)?['metadata']
                         as Map?)?['contentMetadataViewModel']
                     as Map?)?['metadataRows']
                 as List? ??
             const [];
         final parts = [
-          for (final p
-              in ((rows.firstOrNull as Map?)?['metadataParts'] as List?) ??
-                  const [])
+          for (final p in ((rows.firstOrNull as Map?)?['metadataParts'] as List?) ?? const [])
             if (AccountFeed.text((p as Map)['text']) case final String s) s,
         ];
         videos.add(
@@ -246,21 +209,14 @@ class YoutubeProvider implements WatchSource, ChannelSource {
             v.duration,
             v.thumbnails,
             null,
-            Engagement(
-              AccountFeed.parseViews(
-                parts.length > 1 ? parts[parts.length - 2] : null,
-              ),
-              null,
-              null,
-            ),
+            Engagement(AccountFeed.parseViews(parts.length > 1 ? parts[parts.length - 2] : null), null, null),
             false,
           ),
         );
         return;
       }
       final token =
-          ((((j['continuationItemRenderer'] as Map?)?['continuationEndpoint']
-                  as Map?)?['continuationCommand'])
+          ((((j['continuationItemRenderer'] as Map?)?['continuationEndpoint'] as Map?)?['continuationCommand'])
               as Map?)?['token'];
       if (token is String) {
         next = token;
@@ -273,11 +229,10 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     return (videos, next);
   }
 
-  VideosPage _videosPage(ChannelUploadsList list) =>
-      VideosPage(list.toList(), () async {
-        final more = await list.nextPage();
-        return more == null ? null : _videosPage(more);
-      });
+  VideosPage _videosPage(ChannelUploadsList list) => VideosPage(list.toList(), () async {
+    final more = await list.nextPage();
+    return more == null ? null : _videosPage(more);
+  });
 
   final _watchNext = WatchNext();
 
@@ -289,10 +244,7 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     if (_nextPages.length >= 10 && !_nextPages.containsKey(videoId)) {
       _nextPages.remove(_nextPages.keys.first);
     }
-    final page = _nextPages.putIfAbsent(
-      videoId,
-      () => _watchNext.next(videoId),
-    );
+    final page = _nextPages.putIfAbsent(videoId, () => _watchNext.next(videoId));
     page.then(
       (_) {},
       onError: (Object _) {
@@ -303,19 +255,15 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   }
 
   @override
-  Future<List<Video>> related(Video video) async =>
-      (await _next(video.id.value)).related;
+  Future<List<Video>> related(Video video) async => (await _next(video.id.value)).related;
 
   @override
-  Future<List<Chapter>> chapters(Video video) async =>
-      (await _next(video.id.value)).chapters;
+  Future<List<Chapter>> chapters(Video video) async => (await _next(video.id.value)).chapters;
 
   @override
   Future<CommentsPage?> comments(Video video) async {
     final token = (await _next(video.id.value)).commentsToken;
-    return token == null
-        ? null
-        : _commentsPage(await _watchNext.comments(token));
+    return token == null ? null : _commentsPage(await _watchNext.comments(token));
   }
 
   CommentsPage _commentsPage(WatchNextComments page) {
@@ -326,31 +274,22 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     return CommentsPage(
       page.comments,
       page.total,
-      next == null
-          ? null
-          : () async => _commentsPage(await _watchNext.comments(next)),
+      next == null ? null : () async => _commentsPage(await _watchNext.comments(next)),
     );
   }
 
   @override
   Future<List<Comment>> replies(Comment comment) async {
     final token = _repliesTokens[comment];
-    return token == null
-        ? const []
-        : (await _watchNext.comments(token)).comments;
+    return token == null ? const [] : (await _watchNext.comments(token)).comments;
   }
 
   // Up next back and forth, or reopening from History, finds the list here instead of asking YouTube again.
-  static final _captionLists =
-      <String, ({DateTime at, Future<List<ClosedCaptionTrackInfo>> tracks})>{};
+  static final _captionLists = <String, ({DateTime at, Future<List<ClosedCaptionTrackInfo>> tracks})>{};
 
-  Future<List<ClosedCaptionTrackInfo>> captionTracks(
-    String videoId,
-    List<String> langs,
-  ) {
+  Future<List<ClosedCaptionTrackInfo>> captionTracks(String videoId, List<String> langs) {
     final hit = _captionLists[videoId];
-    if (hit != null &&
-        DateTime.now().difference(hit.at) < const Duration(minutes: 30)) {
+    if (hit != null && DateTime.now().difference(hit.at) < const Duration(minutes: 30)) {
       return hit.tracks;
     }
     if (_captionLists.length >= 50) {
@@ -361,19 +300,17 @@ class YoutubeProvider implements WatchSource, ChannelSource {
         .then((m) => Subtitles.forWatching(m.tracks, langs));
     _captionLists[videoId] = (at: DateTime.now(), tracks: tracks);
     // A failed list isn't kept: the next ask tries again (whoever asked sees the error).
-    tracks.then((_) {}, onError: (Object _) {
-      _captionLists.remove(videoId);
-    });
+    tracks.then(
+      (_) {},
+      onError: (Object _) {
+        _captionLists.remove(videoId);
+      },
+    );
     return tracks;
   }
 
-  Future<String?> captionFile(
-    String videoId,
-    ClosedCaptionTrackInfo t,
-    String dir,
-  ) async {
-    final path =
-        '$dir/$videoId.${t.language.code}${t.isAutoGenerated ? '.auto' : ''}.srt';
+  Future<String?> captionFile(String videoId, ClosedCaptionTrackInfo t, String dir) async {
+    final path = '$dir/$videoId.${t.language.code}${t.isAutoGenerated ? '.auto' : ''}.srt';
     if (await File(path).exists()) return path; // picked before in this app run
     return await _writeCaptions(t, path) ? path : null;
   }
@@ -388,15 +325,8 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     return true;
   }
 
-  Future<List<String>> saveSubtitles(
-    String videoId,
-    String videoPath,
-    List<String> langs,
-  ) async {
-    final manifest = await _yt.videos.closedCaptions.getManifest(
-      videoId,
-      formats: const [ClosedCaptionFormat.srv3],
-    );
+  Future<List<String>> saveSubtitles(String videoId, String videoPath, List<String> langs) async {
+    final manifest = await _yt.videos.closedCaptions.getManifest(videoId, formats: const [ClosedCaptionFormat.srv3]);
     final saved = <String>[];
     for (final t in Subtitles.pick(manifest.tracks, langs)) {
       try {
@@ -452,25 +382,18 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   void warmUp() => unawaited(_visitor());
 
   static Future<String?> _visitor({bool fresh = false}) {
-    if (!fresh &&
-        _visitorData != null &&
-        DateTime.now().difference(_visitorAt) < const Duration(hours: 6)) {
+    if (!fresh && _visitorData != null && DateTime.now().difference(_visitorAt) < const Duration(hours: 6)) {
       return Future.value(_visitorData);
     }
     return _visitorInFlight ??= () async {
       try {
         // A tiny endpoint first; the home page (large) if that ever changes.
         for (final (url, pattern) in [
-          (
-            'https://www.youtube.com/sw.js_data',
-            RegExp(r'"(Cg[A-Za-z0-9_\-%]{20,})"'),
-          ),
+          ('https://www.youtube.com/sw.js_data', RegExp(r'"(Cg[A-Za-z0-9_\-%]{20,})"')),
           ('https://www.youtube.com/', RegExp(r'"VISITOR_DATA":"([^"]+)"')),
         ]) {
           final body = await _get(url);
-          final found = body == null
-              ? null
-              : pattern.firstMatch(body)?.group(1);
+          final found = body == null ? null : pattern.firstMatch(body)?.group(1);
           if (found != null) {
             _visitorData = found;
             _visitorAt = DateTime.now();
@@ -487,16 +410,11 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   static Future<String?> _get(String url) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      final req = await client
-          .getUrl(Uri.parse(url))
-          .timeout(const Duration(seconds: 5));
+      final req = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 5));
       req.headers.set(HttpHeaders.userAgentHeader, _visionOsAgent);
       final res = await req.close().timeout(const Duration(seconds: 5));
       if (res.statusCode != 200) return null;
-      return await res
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 8));
+      return await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 8));
     } catch (_) {
       return null;
     } finally {
@@ -511,16 +429,17 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   /// Formats and stream links without yt-dlp (no Python, no JS challenge),
   /// for the download sheet's list, "Watch" and "Play audio". Each client's
   /// links are test-fetched before use. Null when no client works.
-  Future<FastLinks?> fastLinks(String videoId, {Duration? duration}) {
+  Future<FastLinks?> fastLinks(String videoId, {Duration? duration, bool skipWhileFailing = false}) {
     final cached = _cachedLinks(videoId);
     if (cached != null) return Future.value(cached);
     // Started when the finger touched the card: the tap joins it.
     final pressed = _pressed.take(videoId);
     if (pressed != null) return pressed;
-    return _fastInFlight[videoId] ??= _lookUpAndKeep(videoId, duration, null)
-        .whenComplete(() {
-          _fastInFlight.remove(videoId);
-        });
+    // The player starts yt-dlp alongside while quick lookups fail: no need to ask YouTube for refused links again.
+    if (skipWhileFailing && _skipFast) return Future.value();
+    return _fastInFlight[videoId] ??= _lookUpAndKeep(videoId, duration, null).whenComplete(() {
+      _fastInFlight.remove(videoId);
+    });
   }
 
   // Lookups started by a press on a video card (PressStart), before the finger lifts.
@@ -530,10 +449,8 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   /// A finger is on [videoId]'s card: its fast lookup starts now, so the tap finds it done or under way
   /// (the press gives it ~0.1-0.3 s). Nothing new when one is cached or running.
   void prefetch(String videoId, {Duration? duration}) {
-    if (_cachedLinks(videoId) != null || _fastInFlight.containsKey(videoId)) return;
-    _pressed
-        .prefetch(videoId, (signal) => _lookUpAndKeep(videoId, duration, signal))
-        .ignore();
+    if (_cachedLinks(videoId) != null || _fastInFlight.containsKey(videoId) || _skipFast) return;
+    _pressed.prefetch(videoId, (signal) => _lookUpAndKeep(videoId, duration, signal)).ignore();
   }
 
   /// The press became a scroll: the lookup stops at its next step unless a tap already took it.
@@ -544,17 +461,29 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   static Future<FastLinks?> Function(String videoId, PrefetchSignal? signal)? lookUpForTest;
 
   static DateTime? _fastFailedAt;
+  static DateTime? _fastTriedAt;
+
+  @visibleForTesting
+  static DateTime Function() clock = DateTime.now;
+
+  /// While quick lookups fail, one is tried only every 2 minutes (to see whether they work again): YouTube
+  /// refused three per video, ~10 s of requests running beside yt-dlp and slowing it (a 14 s start).
+  static bool get _skipFast {
+    final tried = _fastTriedAt;
+    return fastLookupFailing && tried != null && clock().difference(tried) < const Duration(minutes: 2);
+  }
 
   /// The last quick lookup found no links (YouTube refused them all, 403) within the last 10 minutes: the
   /// player starts yt-dlp alongside the next one instead of after it fails (~10 s through its clients).
   static bool get fastLookupFailing {
     final at = _fastFailedAt;
-    return at != null && DateTime.now().difference(at) < const Duration(minutes: 10);
+    return at != null && clock().difference(at) < const Duration(minutes: 10);
   }
 
   @visibleForTesting
   static void forgetFastLookups() {
     _fastFailedAt = null;
+    _fastTriedAt = null;
     _fastCache.clear();
     _fastInFlight.clear();
     _pressed.clear();
@@ -562,37 +491,29 @@ class YoutubeProvider implements WatchSource, ChannelSource {
 
   static FastLinks? _cachedLinks(String videoId) {
     final cached = _fastCache[videoId];
-    return cached != null &&
-            DateTime.now().difference(cached.at) < const Duration(minutes: 30)
-        ? cached.links
-        : null;
+    return cached != null && DateTime.now().difference(cached.at) < const Duration(minutes: 30) ? cached.links : null;
   }
 
-  Future<FastLinks?> _lookUpAndKeep(
-    String videoId,
-    Duration? duration,
-    PrefetchSignal? signal,
-  ) => (lookUpForTest?.call(videoId, signal) ?? _fastLookup(videoId, duration, signal)).then((links) {
-    // A press that scrolled away proves nothing about YouTube.
-    if (signal?.cancelled != true) _fastFailedAt = links == null ? DateTime.now() : null;
-    if (links != null) {
-      _fastCache[videoId] = (at: DateTime.now(), links: links);
-      if (_fastCache.length > 30) {
-        _fastCache.remove(_fastCache.keys.first);
+  Future<FastLinks?> _lookUpAndKeep(String videoId, Duration? duration, PrefetchSignal? signal) {
+    _fastTriedAt = clock();
+    return (lookUpForTest?.call(videoId, signal) ?? _fastLookup(videoId, duration, signal)).then((links) {
+      // A press that scrolled away proves nothing about YouTube.
+      if (signal?.cancelled != true) _fastFailedAt = links == null ? clock() : null;
+      if (links != null) {
+        _fastCache[videoId] = (at: DateTime.now(), links: links);
+        if (_fastCache.length > 30) {
+          _fastCache.remove(_fastCache.keys.first);
+        }
       }
-    }
-    return links;
-  });
+      return links;
+    });
+  }
 
   /// The sheet's quality list (metadata only).
   Future<YtInfo?> quickInfo(String videoId, {Duration? duration}) =>
       fastLinks(videoId, duration: duration).then((l) => l?.info);
 
-  Future<FastLinks?> _fastLookup(
-    String videoId,
-    Duration? duration, [
-    PrefetchSignal? signal,
-  ]) async {
+  Future<FastLinks?> _fastLookup(String videoId, Duration? duration, [PrefetchSignal? signal]) async {
     final sw = Stopwatch()..start();
     // A cancelled press stops before its next request (the one under way can't be taken back).
     bool dropped() {
@@ -613,9 +534,7 @@ class YoutubeProvider implements WatchSource, ChannelSource {
           if (visitor == null) continue;
           client = _visionOs(visitor);
         } else {
-          client = name == 'android'
-              ? YoutubeApiClient.android
-              : YoutubeApiClient.androidSdkless;
+          client = name == 'android' ? YoutubeApiClient.android : YoutubeApiClient.androidSdkless;
         }
         StreamManifest manifest;
         try {
@@ -627,12 +546,8 @@ class YoutubeProvider implements WatchSource, ChannelSource {
           if (visitor == null) rethrow;
           manifest = await _manifest(videoId, _visionOs(visitor));
         }
-        final agent =
-            (client.payload['context'] as Map?)?['client']?['userAgent']
-                as String?;
-        final headers = agent == null
-            ? const <String, String>{}
-            : {'User-Agent': agent};
+        final agent = (client.payload['context'] as Map?)?['client']?['userAgent'] as String?;
+        final headers = agent == null ? const <String, String>{} : {'User-Agent': agent};
         final info = YtInfo(
           id: videoId,
           title: '',
@@ -640,15 +555,11 @@ class YoutubeProvider implements WatchSource, ChannelSource {
           duration: duration,
           formats: [
             for (final s in manifest.streams)
-              if (s is! HlsVideoStreamInfo &&
-                  s is! HlsAudioStreamInfo &&
-                  s is! HlsMuxedStreamInfo)
+              if (s is! HlsVideoStreamInfo && s is! HlsAudioStreamInfo && s is! HlsMuxedStreamInfo)
                 _toFormat(s, headers: headers),
           ],
         );
-        final test =
-            YoutubeStream.qualities(info).firstOrNull?.videoUri ??
-            info.bestAudio?.url;
+        final test = YoutubeStream.qualities(info).firstOrNull?.videoUri ?? info.bestAudio?.url;
         if (test == null) continue;
         if (dropped()) return null;
         // A link that serves the end of its file is a whole-file link
@@ -664,45 +575,33 @@ class YoutubeProvider implements WatchSource, ChannelSource {
         );
         return FastLinks(info, name, full: full);
       } catch (e) {
-        debugPrint(
-          '[YouTube] fast lookup $name failed: ${e.toString().split('\n').first}',
-        );
+        debugPrint('[YouTube] fast lookup $name failed: ${e.toString().split('\n').first}');
       }
     }
     return null;
   }
 
   @visibleForTesting
-  Future<StreamManifest> manifestFor(String videoId, YoutubeApiClient client) =>
-      _manifest(videoId, client);
+  Future<StreamManifest> manifestFor(String videoId, YoutubeApiClient client) => _manifest(videoId, client);
 
-  Future<StreamManifest> _manifest(String videoId, YoutubeApiClient client) =>
-      _yt.videos.streams
-          .getManifest(videoId, ytClients: [client], requireWatchPage: false)
-          .timeout(const Duration(seconds: 6));
+  Future<StreamManifest> _manifest(String videoId, YoutubeApiClient client) => _yt.videos.streams
+      .getManifest(videoId, ytClients: [client], requireWatchPage: false)
+      .timeout(const Duration(seconds: 6));
 
   /// Whether YouTube serves [url]'s first byte — or with [tail], its last
   /// bytes — asked for the way the stream proxy asks (`range=` parameter).
   static HttpClient Function(Uri url)? pooledClient;
 
   @visibleForTesting
-  static Future<bool> serves(
-    String url,
-    Map<String, String> headers, {
-    bool tail = false,
-  }) async {
+  static Future<bool> serves(String url, Map<String, String> headers, {bool tail = false}) async {
     final length = int.tryParse(Uri.parse(url).queryParameters['clen'] ?? '');
     if (tail && (length == null || length < 1024)) return false;
     final range = tail ? '${length! - 512}-${length - 1}' : '0-0';
     // The stream proxy's pool: playback reuses this connection, and it has the link's IP version.
     final pooled = pooledClient?.call(Uri.parse(url));
-    final client =
-        pooled ??
-        (HttpClient()..connectionTimeout = const Duration(seconds: 3));
+    final client = pooled ?? (HttpClient()..connectionTimeout = const Duration(seconds: 3));
     try {
-      final req = await client
-          .getUrl(Uri.parse('$url&range=$range'))
-          .timeout(const Duration(seconds: 3));
+      final req = await client.getUrl(Uri.parse('$url&range=$range')).timeout(const Duration(seconds: 3));
       headers.forEach(req.headers.set);
       final res = await req.close().timeout(const Duration(seconds: 3));
       await res.drain<void>();
@@ -714,10 +613,7 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     }
   }
 
-  static YtFormat _toFormat(
-    StreamInfo s, {
-    Map<String, String> headers = const {},
-  }) {
+  static YtFormat _toFormat(StreamInfo s, {Map<String, String> headers = const {}}) {
     final video = s is VideoStreamInfo ? s : null;
     final audio = s is AudioStreamInfo ? s : null;
     final mp4 = s.container == StreamContainer.mp4;
@@ -738,9 +634,7 @@ class YoutubeProvider implements WatchSource, ChannelSource {
       url: s.url.toString(),
       httpHeaders: headers,
       // yt-dlp ranks the original language highest; dubs below.
-      languagePreference: audio == null
-          ? null
-          : (track == null || track.audioIsDefault ? 10 : -1),
+      languagePreference: audio == null ? null : (track == null || track.audioIsDefault ? 10 : -1),
     );
   }
 
@@ -776,12 +670,7 @@ class YoutubeHttp extends YoutubeHttpClient {
     Map<String, String> headers = const {},
     bool validate = true,
   }) async {
-    final text = await super.postString(
-      url,
-      body: body,
-      headers: headers,
-      validate: validate,
-    );
+    final text = await super.postString(url, body: body, headers: headers, validate: validate);
     if (!'$url'.contains('/youtubei/v1/player')) return text;
     // How loud the video is: the player turns it down to YouTube's level.
     if (body?['videoId'] case final String id) YoutubeLoudness.remember(id, text);

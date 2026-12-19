@@ -1252,7 +1252,7 @@ class YoutubeController extends GetxController {
         );
       } else {
         final lookup = _yt
-            .fastLinks(id, duration: duration)
+            .fastLinks(id, duration: duration, skipWhileFailing: true)
             .timeout(const Duration(seconds: 15), onTimeout: () => null)
             .catchError((Object _) => null);
         FastLinks? fast;
