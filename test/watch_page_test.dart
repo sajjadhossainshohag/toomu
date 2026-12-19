@@ -14,6 +14,7 @@ import 'package:toomu/app/data/providers/youtube_provider.dart';
 import 'package:toomu/app/modules/home/controllers/home_controller.dart';
 import 'package:toomu/app/modules/video_player/controllers/video_playback_controller.dart';
 import 'package:toomu/app/modules/video_player/controllers/watch_details_controller.dart';
+import 'package:toomu/app/modules/video_player/views/player_menu_sheet.dart';
 import 'package:toomu/app/modules/video_player/views/video_player_view.dart';
 import 'package:toomu/app/modules/video_player/views/watch_details.dart';
 import 'package:toomu/app/modules/youtube/controllers/youtube_controller.dart';
@@ -214,7 +215,8 @@ void main() {
     expect(more.top, closeTo(tester.getRect(find.byTooltip('Minimize')).top, 12), reason: 'in line with the chevron');
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
-    expect(find.text('1080p'), findsOneWidget, reason: 'the quality in the ⋮ sheet says 1080p, not 1080p60');
+    expect(find.descendant(of: find.byType(PlayerMenuSheet), matching: find.text('1080p')), findsOneWidget,
+        reason: 'the quality in the ⋮ sheet says 1080p, not 1080p60');
     Get.back<void>();
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 10)); // the controls hide by themselves

@@ -31,8 +31,19 @@ class _Source implements WatchSource {
   @override
   Future<CommentsPage?> comments(Video video) async => commentsOff
       ? null
-      : CommentsPage([_comment('@fan', 'Great video', replies: 2)], 340,
-          () async => CommentsPage([_comment('@late', 'Second page')], 340));
+      : CommentsPage(
+          [_comment('@fan', 'Great video', replies: 2)],
+          340,
+          () async => CommentsPage([_comment('@late', 'Second page')], 340),
+          [
+            (title: 'Top', selected: true, load: () async => null),
+            (
+              title: 'Newest',
+              selected: false,
+              load: () async => CommentsPage([_comment('@new', 'Just now')], 340, () async => null),
+            ),
+          ],
+        );
 
   @override
   Future<List<Comment>> replies(Comment comment) async => [_comment('@author', 'Thanks!')];
@@ -82,6 +93,19 @@ void main() {
     expect(c.replies[first], isNull);
     await c.loadReplies(first);
     expect(c.replies[first]!.single.text, 'Thanks!');
+  });
+
+  test('Newest shows the newest comments in place of the top ones, and its own next pages', () async {
+    final c = WatchDetailsController('aaaaaaaaaaa', _Source());
+    await c.load();
+    expect(c.commentSorts, ['Top', 'Newest']);
+    expect(c.commentSort.value, 0);
+    await c.loadReplies(c.comments.first);
+    await c.sortComments(1);
+    expect(c.commentSort.value, 1);
+    expect(c.comments.map((x) => x.text), ['Just now']);
+    expect(c.replies, isEmpty, reason: 'replies of comments no longer listed are dropped');
+    expect(c.hasMoreComments, isTrue);
   });
 
   test('comments turned off are said so, not shown as an empty list', () async {

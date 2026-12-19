@@ -65,12 +65,20 @@ class VideosPage {
 }
 
 class CommentsPage {
-  const CommentsPage(this.comments, this.total, [this.next]);
+  const CommentsPage(this.comments, this.total, [this.next, this.sorts = const []]);
 
   final List<Comment> comments;
   final int total;
   final Future<CommentsPage?> Function()? next;
+
+  /// The orders YouTube offers on the first page ("Top", "Newest"), each loading its own first page.
+  final List<CommentOrder> sorts;
 }
+
+typedef CommentOrder = ({String title, bool selected, Future<CommentsPage?> Function() load});
+
+/// A comment's author picture, when YouTube gave one (comments are YouTube's freezed class: no field for it).
+final commentAvatars = Expando<String>('comment avatar');
 
 /// YouTube search, home feed, video details and the fast stream lookup
 /// (youtube_explode_dart). Downloads are done by yt-dlp (YtDlpService).
@@ -269,19 +277,29 @@ class YoutubeProvider implements WatchSource, ChannelSource {
   CommentsPage _commentsPage(WatchNextComments page) {
     for (final c in page.comments) {
       _repliesTokens[c] = page.repliesToken(c);
+      commentAvatars[c] = page.avatar(c);
     }
     final next = page.nextToken;
     return CommentsPage(
       page.comments,
       page.total,
       next == null ? null : () async => _commentsPage(await _watchNext.comments(next)),
+      [
+        for (final s in page.sorts)
+          (title: s.title, selected: s.selected, load: () async => _commentsPage(await _watchNext.comments(s.token))),
+      ],
     );
   }
 
   @override
   Future<List<Comment>> replies(Comment comment) async {
     final token = _repliesTokens[comment];
-    return token == null ? const [] : (await _watchNext.comments(token)).comments;
+    if (token == null) return const [];
+    final page = await _watchNext.comments(token);
+    for (final c in page.comments) {
+      commentAvatars[c] = page.avatar(c);
+    }
+    return page.comments;
   }
 
   // Up next back and forth, or reopening from History, finds the list here instead of asking YouTube again.

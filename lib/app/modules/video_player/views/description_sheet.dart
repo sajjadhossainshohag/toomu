@@ -18,6 +18,7 @@ import '../../../widgets/yt_thumbnail.dart';
 import '../../youtube/controllers/youtube_controller.dart';
 import '../controllers/video_playback_controller.dart';
 import '../controllers/watch_details_controller.dart';
+import 'watch_details.dart' show underPlayerHeight;
 
 /// "more" under the title, like YouTube: the title, likes / views / date, the description with blue links,
 /// timestamps that seek and cards for linked YouTube videos, and the channel.
@@ -36,7 +37,7 @@ Future<void> showDescriptionSheet(WatchDetailsController c, Video v) {
         final scale = context.scale;
         final ink = ColorConstants.textOn(context.isDark);
         return ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
+          constraints: BoxConstraints(maxHeight: underPlayerHeight(context)),
           child: AppSheet(
             title: 'Description',
             trailing: IconButton(
@@ -86,6 +87,7 @@ Future<void> showDescriptionSheet(WatchDetailsController c, Video v) {
       },
     ),
     isScrollControlled: true,
+    barrierColor: Colors.transparent, // the video above stays as it is
   );
 }
 

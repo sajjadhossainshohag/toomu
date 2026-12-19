@@ -19,8 +19,17 @@ class WatchNextPage {
   final String? commentsToken;
 }
 
+/// One of the comments' orders YouTube offers ("Top", "Newest") and the token that loads it.
+class CommentSort {
+  const CommentSort(this.title, this.token, {this.selected = false});
+
+  final String title;
+  final String token;
+  final bool selected;
+}
+
 class WatchNextComments {
-  WatchNextComments(this.comments, this.total, this.nextToken, this._replies);
+  WatchNextComments(this.comments, this.total, this.nextToken, this._replies, [this.sorts = const [], this._avatars = const {}]);
 
   final List<Comment> comments;
 
@@ -30,6 +39,14 @@ class WatchNextComments {
   final Map<Comment, String> _replies;
 
   String? repliesToken(Comment comment) => _replies[comment];
+
+  /// The first page's orders (Top, Newest); empty on later pages and on replies.
+  final List<CommentSort> sorts;
+
+  final Map<Comment, String> _avatars;
+
+  /// The author's picture, when YouTube gave one.
+  String? avatar(Comment comment) => _avatars[comment];
 }
 
 /// YouTube's own "next" call, the one its website makes for a watch page: Up next and the comments. It replaced
@@ -107,10 +124,19 @@ class WatchNext {
     String? next;
     final comments = <Comment>[];
     final replies = Map<Comment, String>.identity();
+    final avatars = Map<Comment, String>.identity();
+    final sorts = <CommentSort>[];
     for (final item in items) {
       if (item is! Map) continue;
       if (item['commentsHeaderRenderer'] case final Map header) {
         total = AccountFeed.parseViews(AccountFeed.text(header['countText']));
+        final menu = (header['sortMenu'] as Map?)?['sortFilterSubMenuRenderer'] as Map?;
+        for (final s in (menu?['subMenuItems'] as List?) ?? const []) {
+          if (s is! Map) continue;
+          final title = s['title'];
+          final token = _token(s['serviceEndpoint']);
+          if (title is String && token != null) sorts.add(CommentSort(title, token, selected: s['selected'] == true));
+        }
         continue;
       }
       if (item['continuationItemRenderer'] case final Map more) {
@@ -126,8 +152,11 @@ class WatchNext {
       if (comment == null) continue;
       comments.add(comment);
       if (_token(thread?['replies']) case final String token) replies[comment] = token;
+      if ((entity?['author'] as Map?)?['avatarThumbnailUrl'] case final String url when url.startsWith('http')) {
+        avatars[comment] = url;
+      }
     }
-    return WatchNextComments(comments, total, next, replies);
+    return WatchNextComments(comments, total, next, replies, sorts, avatars);
   }
 
   static Comment? _comment(Map e) {

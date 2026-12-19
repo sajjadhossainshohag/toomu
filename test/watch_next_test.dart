@@ -65,6 +65,19 @@ void main() {
       expect(page.nextToken, isNotNull, reason: 'more comments follow');
     });
 
+    test('the first page offers Top and Newest, Top picked, each with its own token', () {
+      final page = WatchNext.parseComments(_fixture('comments'));
+      expect([for (final s in page.sorts) (s.title, s.selected)], [('Top', true), ('Newest', false)]);
+      expect(page.sorts[0].token, isNot(page.sorts[1].token));
+      expect(WatchNext.parseComments(_fixture('replies')).sorts, isEmpty);
+    });
+
+    test("each comment brings its author's picture, and an edited one says so", () {
+      final page = WatchNext.parseComments(_fixture('comments'));
+      expect(page.avatar(page.comments.first), startsWith('https://yt3.ggpht.com/ytc/AIdro_mPf8mlXi87o68IWylL'));
+      expect(page.comments[1].publishedTime, '6 years ago (edited)');
+    });
+
     test('a replies page reads the same way', () {
       final page = WatchNext.parseComments(_fixture('replies'));
       expect(page.comments.map((c) => c.text), [

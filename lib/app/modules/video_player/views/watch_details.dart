@@ -1,5 +1,7 @@
+import 'package:cached_network_image/cached_network_image.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -7,10 +9,11 @@ import '../../../core/theme/brand_colors.dart';
 import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../data/providers/youtube_provider.dart';
 import '../../../widgets/app_group.dart';
-import '../../../widgets/option_sheet.dart';
 import '../../youtube/controllers/youtube_controller.dart';
 import '../../youtube/views/widgets/video_row.dart';
+import '../controllers/video_playback_controller.dart';
 import '../controllers/watch_details_controller.dart';
 import 'description_sheet.dart';
 
@@ -233,114 +236,296 @@ class _WatchDetailsState extends State<WatchDetails> {
   }
 }
 
+/// Height for a sheet under the upright player, like YouTube's comments and description: the video stays in
+/// view above it. Elsewhere (full screen, no player) three quarters of the screen.
+double underPlayerHeight(BuildContext context) {
+  final screen = MediaQuery.sizeOf(context).height;
+  if (Get.isRegistered<VideoPlaybackController>()) {
+    final p = Get.find<VideoPlaybackController>();
+    if (p.watching && p.viewSize.height > 0) {
+      return (screen - p.viewTop - p.viewSize.height).clamp(screen * 0.4, screen);
+    }
+  }
+  return screen * 0.75;
+}
+
+/// YouTube's comments sheet: under the video, "Comments" with the count and ✕, Top / Newest, and each comment
+/// with its author's picture, "@handle • time", the text, then likes, dislike, reply and ⋮.
 void showCommentsSheet(WatchDetailsController c) => Get.bottomSheet<void>(
   Builder(
-    builder: (context) => ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
-      child: AppSheet(
-        title: 'Comments',
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (n) {
-            if (n.metrics.pixels > n.metrics.maxScrollExtent - 400) c.loadMoreComments();
-            return false;
-          },
-          child: Obx(() {
-            final more = c.loadingMoreComments.value;
-            return ListView.separated(
-              itemCount: c.comments.length + (more ? 1 : 0),
-              separatorBuilder: (_, _) => SizedBox(height: 14 * context.scale),
-              itemBuilder: (_, i) {
-                if (i >= c.comments.length) return const Center(child: CircularProgressIndicator());
-                final comment = c.comments[i];
-                // Rows are built during layout, after the list's Obx ran: each row watches its own replies.
-                return Obx(() {
-                  final replies = c.replies[comment];
-                  return Column(
-                    children: <Widget>[
-                      _CommentTile(
-                        comment: comment,
-                        onReplies: replies == null ? () => c.loadReplies(comment) : null,
-                        loadingReplies: c.loadingReplies.contains(comment),
+    builder: (context) {
+      final scale = context.scale;
+      final dark = context.isDark;
+      final ink = ColorConstants.textOn(dark);
+      return Container(
+        height: underPlayerHeight(context),
+        decoration: BoxDecoration(
+          color: ColorConstants.surfaceOn(dark),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16 * scale)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            children: <Widget>[
+              Container(
+                margin: EdgeInsets.only(top: 8 * scale),
+                width: 36 * scale,
+                height: 4 * scale,
+                decoration: BoxDecoration(color: ink.withValues(alpha: 0.25), borderRadius: BorderRadius.circular(2)),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(16 * scale, 4 * scale, 4 * scale, 0),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Obx(
+                        () => Text.rich(
+                          TextSpan(
+                            children: <InlineSpan>[
+                              const TextSpan(text: 'Comments'),
+                              if (c.commentCount.value > 0)
+                                TextSpan(
+                                  text: '  ${Formatters.compact(c.commentCount.value)}',
+                                  style: TextStyle(fontWeight: FontWeight.w500, color: ink.withValues(alpha: 0.6)),
+                                ),
+                            ],
+                          ),
+                          style: TextStyle(fontSize: 18 * scale, fontWeight: FontWeight.w800, color: ink),
+                        ),
                       ),
-                      for (final r in replies ?? const <Comment>[])
-                        Padding(
-                          padding: EdgeInsets.only(left: 44 * context.scale, top: 12 * context.scale),
-                          child: _CommentTile(comment: r),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      icon: Icon(Icons.close_rounded, color: ink),
+                      onPressed: () => Get.back<void>(),
+                    ),
+                  ],
+                ),
+              ),
+              Obx(() {
+                if (c.commentSorts.length < 2) return const SizedBox.shrink();
+                return SizedBox(
+                  height: 44 * scale,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: EdgeInsets.symmetric(horizontal: 16 * scale, vertical: 6 * scale),
+                    children: <Widget>[
+                      for (var i = 0; i < c.commentSorts.length; i++)
+                        _SortChip(
+                          label: c.commentSorts[i],
+                          selected: c.commentSort.value == i,
+                          onTap: () => c.sortComments(i),
                         ),
                     ],
-                  );
-                });
-              },
-            );
-          }),
+                  ),
+                );
+              }),
+              Divider(height: 1, color: ink.withValues(alpha: 0.12)),
+              Expanded(
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (n) {
+                    if (n.metrics.pixels > n.metrics.maxScrollExtent - 400) c.loadMoreComments();
+                    return false;
+                  },
+                  child: Obx(() {
+                    if (c.sortingComments.value) return const Center(child: CircularProgressIndicator());
+                    final more = c.loadingMoreComments.value;
+                    return ListView.builder(
+                      padding: EdgeInsets.symmetric(vertical: 8 * scale),
+                      itemCount: c.comments.length + (more ? 1 : 0),
+                      itemBuilder: (_, i) {
+                        if (i >= c.comments.length) {
+                          return Padding(
+                            padding: EdgeInsets.all(16 * scale),
+                            child: const Center(child: CircularProgressIndicator()),
+                          );
+                        }
+                        final comment = c.comments[i];
+                        // Rows are built during layout, after the list's Obx ran: each row watches its own replies.
+                        return Obx(() {
+                          final replies = c.replies[comment];
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              _CommentTile(
+                                comment: comment,
+                                onReplies: replies == null ? () => c.loadReplies(comment) : null,
+                                loadingReplies: c.loadingReplies.contains(comment),
+                              ),
+                              for (final r in replies ?? const <Comment>[])
+                                Padding(
+                                  padding: EdgeInsets.only(left: 44 * scale),
+                                  child: _CommentTile(comment: r, reply: true),
+                                ),
+                            ],
+                          );
+                        });
+                      },
+                    );
+                  }),
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   ),
   isScrollControlled: true,
+  // The video above stays as it is, like YouTube's: no dimming over it.
+  barrierColor: Colors.transparent,
 );
 
+class _SortChip extends StatelessWidget {
+  const _SortChip({required this.label, required this.selected, required this.onTap});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = context.scale;
+    final dark = context.isDark;
+    final ink = ColorConstants.textOn(dark);
+    final radius = BorderRadius.circular(8 * scale);
+    return Padding(
+      padding: EdgeInsets.only(right: 8 * scale),
+      child: Material(
+        // Picked: inverted, like YouTube's chips.
+        color: selected ? ink : ColorConstants.groupOn(dark),
+        borderRadius: radius,
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12 * scale),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13.5 * scale,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? ColorConstants.surfaceOn(dark) : ink,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _CommentTile extends StatelessWidget {
-  const _CommentTile({required this.comment, this.onReplies, this.loadingReplies = false});
+  const _CommentTile({required this.comment, this.onReplies, this.loadingReplies = false, this.reply = false});
 
   final Comment comment;
   final VoidCallback? onReplies;
   final bool loadingReplies;
+  final bool reply;
 
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
     final Color ink = ColorConstants.textOn(context.isDark);
     final Color soft = ink.withValues(alpha: 0.6);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        _Letter(name: comment.author, size: 32),
-        SizedBox(width: 12 * scale),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '${comment.author} · ${comment.publishedTime}',
-                style: TextStyle(fontSize: 12 * scale, color: soft),
+    final avatar = commentAvatars[comment];
+    final double size = reply ? 24 : 32;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16 * scale, 10 * scale, 0, 2 * scale),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (avatar == null)
+            _Letter(name: comment.author, size: size)
+          else
+            ClipOval(
+              child: CachedNetworkImage(
+                imageUrl: avatar,
+                width: size * scale,
+                height: size * scale,
+                fit: BoxFit.cover,
+                memCacheWidth: (size * scale * MediaQuery.devicePixelRatioOf(context)).ceil(),
+                errorWidget: (_, _, _) => _Letter(name: comment.author, size: size),
+                placeholder: (_, _) => _Letter(name: comment.author, size: size),
               ),
-              SizedBox(height: 3 * scale),
-              Text(
-                comment.text,
-                style: TextStyle(fontSize: 14 * scale, height: 1.4, color: ink),
-              ),
-              SizedBox(height: 6 * scale),
-              Row(
-                children: <Widget>[
-                  Icon(Icons.thumb_up_alt_outlined, size: 15 * scale, color: soft),
-                  SizedBox(width: 5 * scale),
-                  Text(
-                    comment.likeCount > 0 ? Formatters.compact(comment.likeCount) : '',
-                    style: TextStyle(fontSize: 12 * scale, color: soft),
-                  ),
-                  if (comment.replyCount > 0 && onReplies != null) ...<Widget>[
+            ),
+          SizedBox(width: 12 * scale),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  [comment.author, if (comment.publishedTime.isNotEmpty) comment.publishedTime].join(' • '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12 * scale, color: soft),
+                ),
+                SizedBox(height: 2 * scale),
+                Text(comment.text, style: TextStyle(fontSize: 14 * scale, height: 1.4, color: ink)),
+                Row(
+                  children: <Widget>[
+                    // Not signed in: likes and dislikes can't be sent, so these only show the count, like a
+                    // signed-out YouTube.
+                    Icon(Icons.thumb_up_alt_outlined, size: 16 * scale, color: ink, semanticLabel: 'Likes'),
+                    SizedBox(width: 6 * scale),
+                    if (comment.likeCount > 0)
+                      Text(Formatters.compact(comment.likeCount), style: TextStyle(fontSize: 12 * scale, color: soft)),
+                    SizedBox(width: 20 * scale),
+                    Icon(Icons.thumb_down_alt_outlined, size: 16 * scale, color: ink, semanticLabel: 'Dislike'),
                     SizedBox(width: 8 * scale),
-                    loadingReplies
-                        ? SizedBox.square(dimension: 16 * scale, child: const CircularProgressIndicator(strokeWidth: 2))
-                        : TextButton(
-                            onPressed: onReplies,
+                    if (!reply)
+                      IconButton(
+                        tooltip: 'Replies',
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 17 * scale,
+                        color: ink,
+                        onPressed: comment.replyCount > 0 ? onReplies : null,
+                        icon: const Icon(Icons.chat_bubble_outline_rounded),
+                      ),
+                  ],
+                ),
+                if (!reply && comment.replyCount > 0 && onReplies != null)
+                  loadingReplies
+                      ? Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8 * scale),
+                          child: SizedBox.square(
+                            dimension: 16 * scale,
+                            child: const CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : InkWell(
+                          onTap: onReplies,
+                          borderRadius: BorderRadius.circular(16 * scale),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(vertical: 6 * scale),
                             child: Text(
                               '${comment.replyCount} ${comment.replyCount == 1 ? 'reply' : 'replies'}',
                               style: TextStyle(
-                                fontSize: 12 * scale,
+                                fontSize: 13 * scale,
                                 fontWeight: FontWeight.w700,
                                 color: BrandColors.of(context).primary,
                               ),
                             ),
                           ),
-                  ],
-                ],
+                        ),
+              ],
+            ),
+          ),
+          PopupMenuButton<void>(
+            tooltip: 'Comment options',
+            icon: Icon(Icons.more_vert_rounded, size: 18 * scale, color: soft),
+            itemBuilder: (_) => <PopupMenuEntry<void>>[
+              PopupMenuItem<void>(
+                onTap: () => Clipboard.setData(ClipboardData(text: comment.text)),
+                child: const Text('Copy text'),
               ),
             ],
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

@@ -70,9 +70,35 @@ class WatchDetailsController extends GetxController {
           comments.assignAll(c.comments);
           commentCount.value = c.total;
           _moreComments = c.next;
+          _sorts = c.sorts;
+          commentSorts.assignAll([for (final s in c.sorts) s.title]);
+          commentSort.value = c.sorts.indexWhere((s) => s.selected).clamp(0, 1 << 20);
         }
       }),
     ]);
+  }
+
+  /// YouTube's orders for the comments ("Top", "Newest") and the one shown.
+  final commentSorts = <String>[].obs;
+  final commentSort = 0.obs;
+  final sortingComments = false.obs;
+  List<CommentOrder> _sorts = const [];
+
+  /// Shows the comments in another order: its first page replaces the list (replies opened before close).
+  Future<void> sortComments(int index) async {
+    if (index == commentSort.value || index >= _sorts.length || sortingComments.value) return;
+    final before = commentSort.value;
+    commentSort.value = index;
+    sortingComments.value = true;
+    final ok = await _part('comments by ${_sorts[index].title}', () async {
+      final page = await _sorts[index].load();
+      if (isClosed || page == null) return;
+      comments.assignAll(page.comments);
+      _moreComments = page.next;
+      replies.clear();
+    });
+    if (!ok && !isClosed) commentSort.value = before;
+    sortingComments.value = false;
   }
 
   Future<CommentsPage?> Function()? _moreComments;
@@ -138,11 +164,14 @@ class WatchDetailsController extends GetxController {
     }
   }
 
-  Future<void> _part(String name, Future<void> Function() load) async {
+  /// False when it failed.
+  Future<bool> _part(String name, Future<void> Function() load) async {
     try {
       if (!isClosed) await load();
+      return true;
     } catch (e) {
       debugPrint('[Watch] $name of $videoId failed: $e');
+      return false;
     }
   }
 }
