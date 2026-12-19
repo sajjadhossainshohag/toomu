@@ -28,8 +28,33 @@ void main() {
         ));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: 'tab $i selected');
-        expect(find.text('Downloads'), findsOneWidget);
+        expect(find.byTooltip('Downloads'), findsOneWidget);
       }
     });
   }
+
+  testWidgets('like Instagram: icons only on a round floating bar, the picked one on a soft pill', (tester) async {
+    tester.view.physicalSize = const Size(393, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var tapped = -1;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark,
+      home: Scaffold(bottomNavigationBar: AppBottomNav(items: _items, index: 0, onTap: (i) => tapped = i)),
+    ));
+    for (final it in _items) {
+      expect(find.text(it.label), findsNothing, reason: 'no labels under the icons');
+      expect(find.byTooltip(it.label), findsOneWidget, reason: 'a long press still names it');
+    }
+    expect(find.byIcon(Iconsax.home_2), findsOneWidget, reason: 'the picked tab shows its filled icon');
+    final bar = tester.getRect(find.byKey(AppBottomNav.barKey));
+    expect(bar.left, greaterThan(8), reason: 'floating, not edge to edge');
+    expect(bar.height, lessThan(72));
+    final pill = tester.getRect(find.byKey(AppBottomNav.pillKey));
+    expect(pill.width, greaterThan(pill.height), reason: 'a pill, wider than tall');
+    expect(pill.center.dx, lessThan(393 / 5), reason: 'under the first tab');
+
+    await tester.tap(find.byTooltip('Music'));
+    expect(tapped, 3);
+  });
 }

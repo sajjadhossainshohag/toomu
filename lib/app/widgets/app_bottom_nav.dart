@@ -1,7 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
-import '../core/theme/brand_colors.dart';
 import '../core/theme/color_constants.dart';
 import '../core/theme/design_metrics.dart';
 
@@ -15,9 +14,8 @@ class AppNavItem {
   final IconData activeIcon;
 }
 
-/// Floating bottom bar: equal-width slots with icon + one-line label; the
-/// active icon sits on a gradient pill (Material 3-style indicator). Slots
-/// never change size, so labels can't wrap or jump when switching tabs.
+/// Floating bottom bar like Instagram's: a round pill a little above the bottom edge, icons only (a long press
+/// names them), the picked tab's filled icon on a soft grey pill that slides there.
 class AppBottomNav extends StatelessWidget {
   const AppBottomNav({
     required this.items,
@@ -32,42 +30,78 @@ class AppBottomNav extends StatelessWidget {
   final ValueChanged<int> onTap;
   final List<int> badges;
 
+  @visibleForTesting
+  static const barKey = ValueKey('nav bar');
+  @visibleForTesting
+  static const pillKey = ValueKey('nav pill');
+
+  static const _motion = Duration(milliseconds: 260);
+
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
     final bool dark = context.isDark;
-    final BrandColors brand = BrandColors.of(context);
     final Color ink = ColorConstants.textOn(dark);
+    final double height = 60 * scale;
 
     return SafeArea(
       top: false,
-      child: Container(
-        margin: EdgeInsets.fromLTRB(12 * scale, 0, 12 * scale, 8 * scale),
-        padding: EdgeInsets.symmetric(horizontal: 4 * scale, vertical: 8 * scale),
-        decoration: BoxDecoration(
-          color: ColorConstants.surfaceOn(dark),
-          borderRadius: BorderRadius.circular(22 * scale),
-          border: Border.all(color: ink.withValues(alpha: dark ? 0.08 : 0.04)),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: brand.primary.withValues(alpha: dark ? 0.10 : 0.12),
-              blurRadius: 24 * scale,
-              offset: Offset(0, 8 * scale),
-            ),
-          ],
-        ),
-        child: Row(
-          children: <Widget>[
-            for (int i = 0; i < items.length; i++)
-              Expanded(
-                child: _NavSlot(
-                  item: items[i],
-                  active: i == index,
-                  badge: i < badges.length ? badges[i] : 0,
-                  onTap: () => onTap(i),
-                ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20 * scale, 4 * scale, 20 * scale, 10 * scale),
+        child: Container(
+          key: barKey,
+          height: height,
+          padding: EdgeInsets.all(6 * scale),
+          decoration: BoxDecoration(
+            color: dark ? const Color(0xFF1E1E22) : ColorConstants.surfaceOn(dark),
+            borderRadius: BorderRadius.circular(height / 2),
+            border: Border.all(color: ink.withValues(alpha: dark ? 0.08 : 0.06)),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: ColorConstants.black.withValues(alpha: dark ? 0.45 : 0.12),
+                blurRadius: 20 * scale,
+                offset: Offset(0, 6 * scale),
               ),
-          ],
+            ],
+          ),
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final slot = c.maxWidth / items.length;
+              return Stack(
+                children: <Widget>[
+                  // The picked tab's pill, sliding from tab to tab.
+                  AnimatedPositioned(
+                    duration: _motion,
+                    curve: Curves.easeOutCubic,
+                    left: slot * index,
+                    top: 0,
+                    bottom: 0,
+                    width: slot,
+                    child: Container(
+                      key: pillKey,
+                      decoration: BoxDecoration(
+                        color: ink.withValues(alpha: dark ? 0.13 : 0.08),
+                        borderRadius: BorderRadius.circular(height / 2),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: <Widget>[
+                      for (int i = 0; i < items.length; i++)
+                        Expanded(
+                          child: _NavSlot(
+                            item: items[i],
+                            active: i == index,
+                            badge: i < badges.length ? badges[i] : 0,
+                            onTap: () => onTap(i),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -82,65 +116,40 @@ class _NavSlot extends StatelessWidget {
   final int badge;
   final VoidCallback onTap;
 
-  static const _motion = Duration(milliseconds: 260);
-
   @override
   Widget build(BuildContext context) {
     final double scale = context.scale;
     final bool dark = context.isDark;
-    final BrandColors brand = BrandColors.of(context);
     final Color ink = ColorConstants.textOn(dark);
-    final Color activeInk = dark ? brand.accent : brand.primary;
 
     return Semantics(
       button: true,
       selected: active,
       label: badge > 0 ? '${item.label}, $badge' : item.label,
-      child: InkResponse(
-        onTap: onTap,
-        radius: 32 * scale,
-        highlightShape: BoxShape.rectangle,
-        borderRadius: BorderRadius.circular(16 * scale),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Stack(
+      excludeSemantics: true,
+      child: Tooltip(
+        message: item.label,
+        child: InkResponse(
+          onTap: onTap,
+          radius: 30 * scale,
+          child: Center(
+            child: Stack(
               clipBehavior: Clip.none,
               children: <Widget>[
-                AnimatedContainer(
-                  duration: _motion,
-                  curve: Curves.easeOutCubic,
-                  width: (active ? 52 : 36) * scale,
-                  height: 30 * scale,
-                  decoration: BoxDecoration(
-                    gradient: active ? brand.pillGradient : null,
-                    borderRadius: BorderRadius.circular(15 * scale),
-                    boxShadow: active
-                        ? <BoxShadow>[
-                            BoxShadow(
-                              color: brand.primary.withValues(alpha: 0.35),
-                              blurRadius: 10 * scale,
-                              offset: Offset(0, 3 * scale),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  alignment: Alignment.center,
-                  child: AnimatedSwitcher(
-                    duration: _motion,
-                    transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
-                    child: Icon(
-                      active ? item.activeIcon : item.icon,
-                      key: ValueKey<bool>(active),
-                      size: 21 * scale,
-                      color: active ? ColorConstants.white : ink.withValues(alpha: 0.55),
-                    ),
+                AnimatedSwitcher(
+                  duration: AppBottomNav._motion,
+                  transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
+                  child: Icon(
+                    active ? item.activeIcon : item.icon,
+                    key: ValueKey<bool>(active),
+                    size: 26 * scale,
+                    color: active ? ink : ink.withValues(alpha: 0.75),
                   ),
                 ),
                 if (badge > 0)
                   Positioned(
-                    top: -4 * scale,
-                    right: -6 * scale,
+                    top: -5 * scale,
+                    right: -9 * scale,
                     child: Container(
                       constraints: BoxConstraints(minWidth: 17 * scale),
                       padding: EdgeInsets.symmetric(horizontal: 4 * scale, vertical: 1 * scale),
@@ -158,26 +167,7 @@ class _NavSlot extends StatelessWidget {
                   ),
               ],
             ),
-            SizedBox(height: 4 * scale),
-            // One line, never wraps; shrinks a little on very narrow phones.
-            SizedBox(
-              height: 14 * scale,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  item.label,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(
-                    fontSize: 11 * scale,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                    letterSpacing: 0,
-                    color: active ? activeInk : ink.withValues(alpha: 0.55),
-                  ),
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
