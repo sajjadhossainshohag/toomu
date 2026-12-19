@@ -23,6 +23,33 @@ class BrandColors extends ThemeExtension<BrandColors> {
     pillLight: ColorConstants.pillLight,
   );
 
+  /// The Music tab: warm sunset coral to orange.
+  static const BrandColors sunset = BrandColors(
+    primary: Color(0xFFFF5E62),
+    accent: Color(0xFFFF9A62),
+    gradientStart: Color(0xFFF83A6B),
+    gradientEnd: Color(0xFFFF9A62),
+    pillLight: Color(0xFFFF8A65),
+  );
+
+  /// The Videos tab: aqua to sky blue.
+  static const BrandColors aqua = BrandColors(
+    primary: Color(0xFF14B8D4),
+    accent: Color(0xFF4CC9F0),
+    gradientStart: Color(0xFF0A8FB8),
+    gradientEnd: Color(0xFF38D2C9),
+    pillLight: Color(0xFF3BC4E0),
+  );
+
+  /// The Downloads tab: emerald green.
+  static const BrandColors emerald = BrandColors(
+    primary: Color(0xFF10B981),
+    accent: Color(0xFF34D399),
+    gradientStart: Color(0xFF059669),
+    gradientEnd: Color(0xFF34D399),
+    pillLight: Color(0xFF2FCB8F),
+  );
+
   final Color primary;
   final Color accent;
   final Color gradientStart;

@@ -5,6 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../core/utils/decode_size.dart';
+import '../core/theme/art_palette.dart';
 import '../core/theme/brand_colors.dart';
 import '../core/theme/color_constants.dart';
 import '../core/theme/design_metrics.dart';
@@ -31,7 +32,7 @@ class TrackArtwork extends StatelessWidget {
     final double scale = context.scale;
     final double s = size * scale;
     final BorderRadius r = BorderRadius.circular(radius * scale);
-    final Widget placeholder = ArtworkPlaceholder(size: size, radius: radius);
+    final Widget placeholder = ArtworkPlaceholder(size: size, radius: radius, seed: track?.title);
     final Track? t = track;
 
     // Bound by the height: a 16:9 thumbnail covering the square stays sharp (by the width it was 1.8× blurry).
@@ -74,11 +75,14 @@ class TrackArtwork extends StatelessWidget {
 }
 
 class ArtworkPlaceholder extends StatelessWidget {
-  const ArtworkPlaceholder({this.size = 48, this.radius = 12, this.icon, super.key});
+  const ArtworkPlaceholder({this.size = 48, this.radius = 12, this.icon, this.seed, super.key});
 
   final double size;
   final double radius;
   final IconData? icon;
+
+  /// A name (song title): its own colours from [ArtPalette]; none: the brand's gradient.
+  final String? seed;
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +91,7 @@ class ArtworkPlaceholder extends StatelessWidget {
       width: size * scale,
       height: size * scale,
       decoration: BoxDecoration(
-        gradient: BrandColors.of(context).badgeGradient,
+        gradient: seed == null || seed!.isEmpty ? BrandColors.of(context).badgeGradient : ArtPalette.of(seed!),
         borderRadius: BorderRadius.circular(radius * scale),
       ),
       child: Icon(

@@ -10,6 +10,7 @@ import '../../../core/theme/brand_colors.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../routes/app_pages.dart';
 import '../../../widgets/swipe_tab_view.dart';
+import '../../../widgets/app_header.dart';
 import '../../../widgets/app_search_field.dart';
 import '../../../widgets/empty_state.dart';
 import '../../../widgets/round_icon_button.dart';
@@ -133,15 +134,11 @@ class _TopBar extends GetView<YoutubeController> {
                   SizedBox(width: 16 * scale),
                   const _Logo(),
                   const Spacer(),
-                  IconButton(
-                    tooltip: 'Search',
-                    onPressed: controller.openSearch,
-                    icon: Icon(Icons.search_rounded, color: ink, size: 27 * scale),
-                  ),
-                  IconButton(
+                  HeaderAction(icon: Iconsax.search_normal_1_copy, tooltip: 'Search', onTap: controller.openSearch),
+                  HeaderAction(
+                    icon: Iconsax.video_square_copy,
                     tooltip: 'Library',
-                    onPressed: () => Get.toNamed<void>(Routes.library),
-                    icon: Icon(Icons.video_library_outlined, color: ink, size: 25 * scale),
+                    onTap: () => Get.toNamed<void>(Routes.library),
                   ),
                   SizedBox(width: 4 * scale),
                 ],

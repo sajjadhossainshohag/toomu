@@ -118,12 +118,27 @@ class HeaderAction extends StatelessWidget {
   final String? tooltip;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-        onPressed: onTap,
-        tooltip: tooltip,
-        icon: Icon(icon, size: 24 * context.scale),
-        color: ColorConstants.textOn(context.isDark).withValues(alpha: 0.85),
-      );
+  Widget build(BuildContext context) {
+    final scale = context.scale;
+    final dark = context.isDark;
+    final ink = ColorConstants.textOn(dark);
+    // A soft round tile around a line icon, like the bottom bar's.
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: 3 * scale),
+      child: Material(
+        color: ink.withValues(alpha: dark ? 0.08 : 0.05),
+        shape: CircleBorder(side: BorderSide(color: ink.withValues(alpha: dark ? 0.08 : 0.06))),
+        child: IconButton(
+          onPressed: onTap,
+          tooltip: tooltip,
+          constraints: BoxConstraints.tightFor(width: 42 * scale, height: 42 * scale),
+          padding: EdgeInsets.zero,
+          icon: Icon(icon, size: 21 * scale),
+          color: ink.withValues(alpha: 0.9),
+        ),
+      ),
+    );
+  }
 }
 
 class PageBackHeader extends StatelessWidget {

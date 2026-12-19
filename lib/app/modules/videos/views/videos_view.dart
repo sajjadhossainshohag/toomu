@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:iconsax_flutter/iconsax_flutter.dart';
 
 import '../../../core/theme/design_metrics.dart';
 import '../../../widgets/app_header.dart';
@@ -33,22 +34,22 @@ class VideosView extends GetView<VideosController> {
             subtitle: '${controller.total} videos on this device',
             actions: <Widget>[
               const HeaderAction(
-                icon: Icons.groups_rounded,
+                icon: Iconsax.people_copy,
                 tooltip: 'Watch together',
                 onTap: WatchTogetherSheet.show,
               ),
               const HeaderAction(
-                icon: Icons.lock_outline_rounded,
+                icon: Iconsax.lock_1_copy,
                 tooltip: 'Private folder',
                 onTap: openPrivateFolder,
               ),
               HeaderAction(
-                icon: Icons.sort_rounded,
+                icon: Iconsax.sort_copy,
                 tooltip: 'Sort',
                 onTap: controller.pickSort,
               ),
               HeaderAction(
-                icon: Icons.refresh_rounded,
+                icon: Iconsax.refresh_copy,
                 tooltip: 'Rescan',
                 onTap: controller.load,
               ),

@@ -7,7 +7,10 @@ import '../core/theme/color_constants.dart';
 import '../core/theme/design_metrics.dart';
 
 class AppNavItem {
-  const AppNavItem({required this.label, required this.icon, required this.activeIcon});
+  const AppNavItem({required this.label, required this.icon, required this.activeIcon, this.color});
+
+  /// The tab's own colour: its icon when picked, and the pill's tint.
+  final Color? color;
 
   final String label;
 
@@ -80,7 +83,7 @@ class AppBottomNav extends StatelessWidget {
                         child: Container(
                           key: pillKey,
                           decoration: BoxDecoration(
-                            color: ink.withValues(alpha: dark ? 0.13 : 0.08),
+                            color: (items[index].color ?? ink).withValues(alpha: dark ? 0.2 : 0.14),
                             borderRadius: BorderRadius.circular(height / 2),
                           ),
                         ),
@@ -145,7 +148,7 @@ class _NavSlot extends StatelessWidget {
                     active ? item.activeIcon : item.icon,
                     key: ValueKey<bool>(active),
                     size: 26 * scale,
-                    color: active ? ink : ink.withValues(alpha: 0.75),
+                    color: active ? (item.color ?? ink) : ink.withValues(alpha: 0.75),
                   ),
                 ),
                 if (badge > 0)

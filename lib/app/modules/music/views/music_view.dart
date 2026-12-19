@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:iconsax_flutter/iconsax_flutter.dart';
 
 import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
@@ -39,17 +40,17 @@ class MusicView extends GetView<MusicController> {
             subtitle: '${controller.totalSongs} songs on this device',
             actions: <Widget>[
               const HeaderAction(
-                icon: Icons.speaker_group_rounded,
+                icon: Iconsax.speaker_copy,
                 tooltip: 'Jora Speaker',
                 onTap: JoraSpeakerSheet.show,
               ),
               HeaderAction(
-                icon: Icons.sort_rounded,
+                icon: Iconsax.sort_copy,
                 tooltip: 'Sort',
                 onTap: _pickSort,
               ),
               HeaderAction(
-                icon: Icons.refresh_rounded,
+                icon: Iconsax.refresh_copy,
                 tooltip: 'Rescan',
                 onTap: controller.load,
               ),
