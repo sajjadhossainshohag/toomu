@@ -201,7 +201,11 @@ class JoraSpeakerService extends GetxService {
       start: from,
     );
     count.value = tracks.length;
-    _listen(host.members, () => members.assignAll(host.members.value));
+    _listen(host.members, () {
+      members.assignAll(host.members.value);
+      // The room can change this phone's side too (back to both when the stereo friend left).
+      if (host.members.value.isNotEmpty) channel.value = host.members.value.first.channel;
+    });
     _listen(host.index, () {
       index.value = host.index.value;
       title.value = host.track.title;

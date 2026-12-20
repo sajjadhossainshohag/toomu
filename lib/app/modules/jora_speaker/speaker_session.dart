@@ -418,6 +418,12 @@ class SpeakerHost {
   @visibleForTesting
   static Duration pauseLead = const Duration(milliseconds: 400);
 
+  /// A phone gone this long (longer than a friend's Wi-Fi blip, `RoomGuest.reconnectDelays`) has left: its
+  /// side is given up, and the phones left on one side play both again.
+  @visibleForTesting
+  static Duration sideGrace = const Duration(seconds: 20);
+  final _gone = <int, Timer>{};
+
   final RoomHost room;
   final String hostName;
   final List<SpeakerTrack> queue;
@@ -576,17 +582,52 @@ class SpeakerHost {
 
   void _membersChanged() {
     final ids = room.members.value.map((m) => m.id).toSet();
-    // A phone (back) in the room is told its side: the host is the truth, the phone may have missed a change.
-    for (final id in ids.difference(_present)) {
-      final c = _channels[id];
-      if (c != null) room.send({'t': 'channel', 'ch': c.name}, to: id);
+    for (final id in _present.difference(ids)) {
+      _gone[id]?.cancel();
+      _gone[id] = Timer(sideGrace, () => _forget(id));
     }
+    final arrived = ids.difference(_present);
     _present
       ..clear()
       ..addAll(ids);
+    for (final id in arrived) {
+      _gone.remove(id)?.cancel();
+      final c = _channels[id];
+      if (c != null) {
+        // Back from a blip: told its side again (the host is the truth, the phone may have missed a change).
+        room.send({'t': 'channel', 'ch': c.name}, to: id);
+      } else {
+        // A new phone: the side nobody plays (a stereo friend that left and came back), else both.
+        final missing = _missingSide(except: id);
+        if (missing != null) setChannel(id, missing);
+      }
+    }
     _plays.removeWhere((id, _) => !ids.contains(id));
     _errors.removeWhere((id, _) => !ids.contains(id));
     _publish();
+  }
+
+  /// The side no phone in the room plays while another plays the other one (null: both are heard).
+  SpeakerChannel? _missingSide({int? except}) {
+    final sides = {
+      for (final id in [0, ..._present])
+        if (id != except) _channels[id] ?? SpeakerChannel.both,
+    };
+    if (sides.contains(SpeakerChannel.both)) return null;
+    if (sides.contains(SpeakerChannel.left) && !sides.contains(SpeakerChannel.right)) return SpeakerChannel.right;
+    if (sides.contains(SpeakerChannel.right) && !sides.contains(SpeakerChannel.left)) return SpeakerChannel.left;
+    return null;
+  }
+
+  /// Phone [id] left for good: without its side, the phones left on the other one play both (no half song).
+  void _forget(int id) {
+    _gone.remove(id);
+    if (_present.contains(id)) return;
+    _channels.remove(id);
+    if (_missingSide() == null) return;
+    for (final other in [0, ..._present]) {
+      if ((_channels[other] ?? SpeakerChannel.both) != SpeakerChannel.both) setChannel(other, SpeakerChannel.both);
+    }
   }
 
   void _publish() {
@@ -611,6 +652,10 @@ class SpeakerHost {
 
   Future<void> end() async {
     _tick.cancel();
+    for (final t in _gone.values) {
+      t.cancel();
+    }
+    _gone.clear();
     room.members.removeListener(_membersChanged);
     follower.error.removeListener(_publish);
     follower.problem.removeListener(_cantPlay);
