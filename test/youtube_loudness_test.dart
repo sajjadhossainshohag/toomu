@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:toomu/app/core/utils/youtube_loudness.dart';
 import 'package:toomu/app/data/providers/youtube_provider.dart';
+import 'package:toomu/app/services/video_session_service.dart';
 
 /// YouTube turns loud videos down to the same level; Toomu played them as they are, so one video was much
 /// louder than the next.
@@ -40,5 +41,15 @@ void main() {
       body: {'videoId': 'loudvideo01'},
     );
     expect(YoutubeLoudness.gainDb('loudvideo01'), -6.2);
+  });
+
+  // A realme phone's mpv crashed (SIGSEGV in m_option.c, under filter_destructor ← ao_chain_uninit ← loadfile)
+  // as it unloaded the last video: each open set `af` just before the next load, and mpv 0.36 frees the old
+  // filter list while the file is torn down. Nothing puts a filter there any more, so opening leaves it alone.
+  test('opening a video does not touch mpv\'s audio filters (mpv crashed unloading the last one)', () {
+    YoutubeLoudness.remember('loudvideo01', loud);
+    final names = [for (final (name, _) in VideoSessionService.openProperties('loudvideo01')) name];
+    expect(names, isNot(contains('af')));
+    expect(VideoSessionService.openProperties('loudvideo01'), contains(('volume', '48.98')));
   });
 }

@@ -376,6 +376,15 @@ class VideoSessionService extends GetxService {
     _lastMpvLog = line;
   }
 
+  /// mpv properties set before each file opens. Never `af`: changing the
+  /// audio filters right before a load crashed mpv 0.36 as it unloaded the
+  /// last file (SIGSEGV freeing the old filter list), and the video player
+  /// sets no filter any more.
+  @visibleForTesting
+  static List<(String, String)> openProperties(String? youtubeId) => [
+    ('volume', YoutubeLoudness.mpvVolume(youtubeId)),
+  ];
+
   Future<void> _dropAudioFilter() async {
     debugPrint('[Video] audio filter failed: playing without it, so the sound stays on');
     // mpv also turns the audio track off; clearing the filter alone left the video silent, so it is picked again.
@@ -669,8 +678,8 @@ class VideoSessionService extends GetxService {
       if (hwdec != null) await mpv.setProperty('hwdec', hwdec).catchError((Object e) => debugPrint('[Video] hwdec: $e'));
       // YouTube's loudness normalization: a loud video is turned down to YouTube's level, as in its app, with
       // the player's volume (the phone's mpv has no volume filter). Set per open, so other videos play as they
-      // are; `af` is cleared too, as builds before this one left a loudness filter there.
-      for (final (name, value) in [('af', ''), ('volume', YoutubeLoudness.mpvVolume(item.youtubeId))]) {
+      // are.
+      for (final (name, value) in openProperties(item.youtubeId)) {
         await mpv.setProperty(name, value).catchError((Object e) => debugPrint('[Video] loudness: $e'));
       }
       try {
