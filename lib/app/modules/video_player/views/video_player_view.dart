@@ -22,7 +22,6 @@ import 'player_tap_area.dart';
 import 'watch_details.dart';
 import 'watch_panel.dart';
 import '../../../services/watch_together_service.dart';
-import '../../../services/tv_link_service.dart';
 
 /// Full-screen MX-style player.
 class VideoPlayerView extends GetView<VideoPlaybackController> {
@@ -384,7 +383,8 @@ class _FullControls extends GetView<VideoPlaybackController> {
 }
 
 /// The top bar's buttons: only the ones used every day (the quality when there are some to pick, subtitles when
-/// the video has some, Play on TV, ⋮). Speed, audio, background play, picture-in-picture and Watch together are in the ⋮ sheet
+/// the video has some, picture-in-picture where the phone has it, ⋮). Speed, audio, background play, Watch together and
+/// Play on TV are in the ⋮ sheet
 /// ([VideoPlaybackController.moreActions]).
 class _TopActions extends GetView<VideoPlaybackController> {
   const _TopActions();
@@ -405,12 +405,11 @@ class _TopActions extends GetView<VideoPlaybackController> {
             tooltip: 'Subtitles',
             active: controller.subtitlesOn,
           ),
-        if (!private)
+        if (controller.pipSupported.value)
           _IconAction(
-            icon: Icons.cast_rounded,
-            onTap: controller.playOnTv,
-            tooltip: 'Play on TV',
-            active: TvLinkService.to.active,
+            icon: Icons.picture_in_picture_alt_rounded,
+            onTap: controller.enterPip,
+            tooltip: 'Picture-in-picture',
           ),
         _IconAction(
           icon: Icons.more_vert_rounded,

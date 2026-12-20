@@ -24,6 +24,7 @@ import '../../../services/audio_player_service.dart';
 import '../../../services/data_saver_service.dart';
 import '../../../services/settings_service.dart';
 import '../../../services/storage_service.dart';
+import '../../../services/tv_link_service.dart';
 import '../../../services/video_session_service.dart';
 import '../../../widgets/option_sheet.dart';
 import '../../../widgets/app_snackbar.dart';
@@ -1095,6 +1096,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     final audio = audioTrack.value;
     final bg = backgroundPlay.value;
     final room = !isPrivate && WatchTogetherService.to.role.value != TogetherRole.none;
+    final tv = !isPrivate && Get.isRegistered<TvLinkService>() && TvLinkService.to.active;
     return [
       if (quality != null)
         PlayerMenuEntry(action: PlayerMenuAction.quality, icon: Icons.tune_rounded, label: 'Quality', value: quality),
@@ -1134,13 +1136,6 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
         group: 1,
         active: bg,
       ),
-      if (pipSupported.value)
-        const PlayerMenuEntry(
-          action: PlayerMenuAction.pip,
-          icon: Icons.picture_in_picture_alt_rounded,
-          label: 'Picture-in-picture',
-          group: 1,
-        ),
       if (!isPrivate)
         PlayerMenuEntry(
           action: PlayerMenuAction.watchTogether,
@@ -1149,6 +1144,15 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
           value: room ? 'In a room' : null,
           group: 2,
           active: room,
+        ),
+      if (!isPrivate)
+        PlayerMenuEntry(
+          action: PlayerMenuAction.tv,
+          icon: Icons.cast_rounded,
+          label: 'Play on TV',
+          value: tv ? 'On a TV' : null,
+          group: 2,
+          active: tv,
         ),
     ];
   }
@@ -1175,6 +1179,8 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
         await enterPip();
       case PlayerMenuAction.watchTogether:
         await watchTogether();
+      case PlayerMenuAction.tv:
+        await playOnTv();
       case null:
         _scheduleHide();
     }

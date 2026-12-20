@@ -142,12 +142,12 @@ void main() {
   _FakePlayback playback() => Get.find<VideoPlaybackController>() as _FakePlayback;
 
   /// The bar's moved buttons, by their old tooltips.
-  const moved = ['Background play', 'Picture-in-picture', 'Watch together', 'Audio'];
+  const moved = ['Background play', 'Play on TV', 'Watch together', 'Audio'];
 
   testWidgets('the top bar shows only the daily buttons and the rest are in the ⋮ sheet', (tester) async {
     await openWide(tester, const Size(360, 640));
     expect(tester.takeException(), isNull);
-    for (final t in ['Back', 'Play on TV', 'More']) {
+    for (final t in ['Back', 'Picture-in-picture', 'More']) {
       expect(find.byTooltip(t), findsOneWidget, reason: t);
     }
     for (final t in moved) {
@@ -163,7 +163,7 @@ void main() {
     expect(tester.getRect(find.byTooltip('Rotate')).top, greaterThan(320));
 
     // Every top bar button is a full 48 dp tap target.
-    for (final t in ['Back', 'Play on TV', 'More']) {
+    for (final t in ['Back', 'Picture-in-picture', 'More']) {
       final r = tester.getRect(find.byTooltip(t));
       expect(r.width, greaterThanOrEqualTo(48), reason: t);
       expect(r.height, greaterThanOrEqualTo(48), reason: t);
@@ -175,7 +175,7 @@ void main() {
 
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
-    final rows = ['Quality', 'Playback speed', 'Subtitles', 'Audio only', 'Background play', 'Picture-in-picture', 'Watch together'];
+    final rows = ['Quality', 'Playback speed', 'Subtitles', 'Audio only', 'Background play', 'Watch together', 'Play on TV'];
     for (final r in rows) {
       expect(find.text(r), findsOneWidget, reason: r);
     }
@@ -186,7 +186,7 @@ void main() {
         reason: 'the quality row shows the current one');
     expect(find.text('1.75x'), findsOneWidget);
     expect(find.text('Off'), findsWidgets, reason: 'subtitles and audio only are off');
-    expect(find.text('Play on TV'), findsNothing, reason: 'it has its own button');
+    expect(find.text('Picture-in-picture'), findsNothing, reason: 'it has its own button');
     expect(find.text('Audio track'), findsNothing, reason: 'one audio track: nothing to pick');
   });
 
@@ -215,7 +215,7 @@ void main() {
     expect(groups['Quality'], 0);
     expect(groups['Playback speed'], 0);
     expect(groups['Subtitles'], 0);
-    for (final r in ['Audio only', 'Background play', 'Picture-in-picture', 'Watch together']) {
+    for (final r in ['Audio only', 'Background play', 'Watch together', 'Play on TV']) {
       expect(groups[r], greaterThan(0), reason: r);
     }
   });
@@ -231,8 +231,8 @@ void main() {
       'Audio track': 'audio track',
       'Audio only': 'audio only',
       'Background play': 'background play',
-      'Picture-in-picture': 'pip',
       'Watch together': 'watch together',
+      'Play on TV': 'tv',
     };
     for (final MapEntry(key: row, value: action) in expected.entries) {
       await tester.tap(find.byTooltip('More'));
@@ -244,8 +244,8 @@ void main() {
       expect(playback().did.last, action, reason: row);
       expect(find.text('Playback speed'), findsNothing, reason: 'the sheet closed');
     }
-    await tester.tap(find.byTooltip('Play on TV'));
-    expect(playback().did.last, 'tv');
+    await tester.tap(find.byTooltip('Picture-in-picture'));
+    expect(playback().did.last, 'pip');
     await tester.pump(const Duration(seconds: 5));
   });
 
@@ -290,9 +290,11 @@ void main() {
     expect(find.text('Play on TV'), findsNothing);
   });
 
-  testWidgets('no picture-in-picture row where picture-in-picture isn\'t available', (tester) async {
+  testWidgets('no picture-in-picture button where picture-in-picture isn\'t available', (tester) async {
     await openWide(tester, const Size(360, 640));
     playback().pipSupported.value = false;
+    await tester.pump();
+    expect(find.byTooltip('Picture-in-picture'), findsNothing);
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
     expect(find.text('Picture-in-picture'), findsNothing);

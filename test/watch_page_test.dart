@@ -213,6 +213,11 @@ void main() {
     expect(more.right, lessThanOrEqualTo(337));
     expect(more.top, lessThan(90), reason: 'at the top of the video, not over the play button');
     expect(more.top, closeTo(tester.getRect(find.byTooltip('Minimize')).top, 12), reason: 'in line with the chevron');
+    // Picture-in-picture is on the watch page's top bar too, where Play on TV was.
+    final pip = tester.getRect(find.byTooltip('Picture-in-picture'));
+    expect(pip.top, closeTo(more.top, 12), reason: 'in the top bar');
+    expect(pip.right, lessThanOrEqualTo(more.left + 1), reason: 'just before ⋮');
+    expect(find.byTooltip('Play on TV'), findsNothing, reason: 'Play on TV is in the ⋮ sheet');
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byType(PlayerMenuSheet), matching: find.text('1080p')), findsOneWidget,

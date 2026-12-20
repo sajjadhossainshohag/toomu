@@ -8,7 +8,7 @@ import '../../../core/theme/design_metrics.dart';
 import '../../../widgets/option_sheet.dart';
 
 /// What a row of the player's ⋮ sheet does: the controller acts on the one picked.
-enum PlayerMenuAction { quality, speed, subtitles, audioTrack, audioOnly, backgroundPlay, pip, watchTogether }
+enum PlayerMenuAction { quality, speed, subtitles, audioTrack, audioOnly, backgroundPlay, pip, watchTogether, tv }
 
 /// One row of the ⋮ sheet: icon, label and, on the right, the current value ("1080p", "Normal", "Off").
 class PlayerMenuEntry {
