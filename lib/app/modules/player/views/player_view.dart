@@ -56,7 +56,8 @@ class PlayerView extends GetView<PlayerController> {
             ),
             SafeArea(
               child: Obx(() {
-                final track = audio.current;
+                // In a Jora Speaker room the room's song is what plays (the music player's own song is paused).
+                final track = JoraSpeakerService.to.roomTrack(audio.queue) ?? audio.current;
                 if (track == null) {
                   return Center(
                     child: Text('Nothing playing',
@@ -116,6 +117,7 @@ class PlayerView extends GetView<PlayerController> {
                               ],
                             ),
                           ),
+                          if (!track.id.startsWith(JoraSpeakerService.roomTrackId))
                           RoundIconButton(
                             icon: audio.favorites.contains(track.id)
                                 ? Icons.favorite_rounded

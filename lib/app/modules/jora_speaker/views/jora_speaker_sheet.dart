@@ -8,6 +8,7 @@ import '../../../core/theme/brand_colors.dart';
 import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../services/audio_player_service.dart';
 import '../../../services/jora_speaker_service.dart';
 import '../../../widgets/app_dialog.dart';
 import '../../../widgets/app_snackbar.dart';
@@ -19,7 +20,7 @@ import '../../watch_together/room.dart';
 import '../speaker_session.dart';
 import '../speaker_sync.dart';
 
-/// Jora Speaker: start a room with the song playing ([fromPlayer]), join a friend's room nearby; in a room, the
+/// Jora Speaker: start a room with the music player's song (from the player or the Music tab), join a friend's room nearby; in a room, the
 /// host plays, pauses and gives each phone a side, a friend's phone shows what it plays.
 class JoraSpeakerSheet extends StatefulWidget {
   const JoraSpeakerSheet({required this.fromPlayer, super.key});
@@ -114,19 +115,22 @@ class _JoraSpeakerSheetState extends State<JoraSpeakerSheet> {
       _note(context, 'Phones on the same Wi-Fi (or one phone\'s hotspot) play the same song at the same moment, '
           'as one loud speaker. With two phones, one can play the left side and the other the right.'),
       SizedBox(height: 14 * scale),
-      if (widget.fromPlayer) ...[
-        if (service.canHost)
-          GradientPill(
-            label: 'Start with this song',
-            icon: Icons.speaker_group_rounded,
-            busy: starting,
-            onTap: starting ? null : _start,
-          )
-        else
-          _note(context, "Play a song saved on this phone to share it (YouTube songs can't be shared). You can "
-              'still join a friend.'),
-        SizedBox(height: 18 * scale),
-      ],
+      // From the Music tab too: it is where people look for it.
+      if (service.canHost) ...[
+        GradientPill(
+          label: 'Start with this song',
+          icon: Icons.speaker_group_rounded,
+          busy: starting,
+          onTap: starting ? null : _start,
+        ),
+        if (!widget.fromPlayer) ...[
+          SizedBox(height: 6 * scale),
+          _note(context, 'In the player: ${AudioPlayerService.to.current?.title ?? ''}'),
+        ],
+      ] else
+        _note(context, "Play a song saved on this phone to share it (YouTube songs can't be shared). You can "
+            'still join a friend.'),
+      SizedBox(height: 18 * scale),
       Row(children: <Widget>[
         Expanded(
           child: Text('Join a friend nearby',
@@ -141,7 +145,7 @@ class _JoraSpeakerSheetState extends State<JoraSpeakerSheet> {
         _note(context, 'Looking on this Wi-Fi or hotspot…')
       else if (rooms?.isEmpty ?? true)
         _note(context, 'No speakers found. Both phones need the same Wi-Fi (or one phone\'s hotspot), and your '
-            'friend starts Jora Speaker from the music player.')
+            'friend starts Jora Speaker with a song.')
       else
         for (final r in rooms!)
           ListTile(

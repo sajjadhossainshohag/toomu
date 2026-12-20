@@ -10,6 +10,7 @@ import 'package:get/get.dart';
 import 'package:media_kit_video/src/utils/wakelock.dart';
 
 import '../core/utils/host_os.dart';
+import '../data/models/track.dart';
 import '../modules/jora_speaker/mpv_speaker_player.dart';
 import '../modules/jora_speaker/speaker_session.dart';
 import '../modules/jora_speaker/speaker_sync.dart';
@@ -46,6 +47,9 @@ class JoraSpeakerService extends GetxService {
 
   /// The song the room plays, its place in the host's list, and the room's timeline.
   final title = RxnString();
+
+  /// Host: the file of the song the room plays (a song of the music player's queue).
+  final path = RxnString();
   final index = 0.obs;
   final count = 0.obs;
   final timeline = Rxn<PlayState>();
@@ -209,6 +213,7 @@ class JoraSpeakerService extends GetxService {
     _listen(host.index, () {
       index.value = host.index.value;
       title.value = host.track.title;
+      path.value = host.track.path;
     });
     _listen(host.timeline, () => timeline.value = host.timeline.value);
     _listenFollower(host.follower);
@@ -223,8 +228,12 @@ class JoraSpeakerService extends GetxService {
     _resumeAfterInterruption = false;
     final host = _host;
     if (host == null) return;
-    // Another app's music took the sound for good (Android dropped the room's focus): playing takes it back.
-    if (!host.playing) unawaited(_holdAudioFocus());
+    if (!host.playing) {
+      // Another app's music took the sound for good (Android dropped the room's focus): playing takes it back.
+      unawaited(_holdAudioFocus());
+      // The music player or a video that paused the room is paused in turn: never two songs at once.
+      unawaited(_pauseOwn());
+    }
     host.togglePlay();
   }
   void next() => _host?.next();
@@ -236,6 +245,25 @@ class JoraSpeakerService extends GetxService {
   }
 
   bool get canStereo => _host?.canStereo ?? false;
+
+  /// The song the room plays, as the full player shows it (null outside a room, or before the song is known):
+  /// the host's own track from the music player's queue, a friend's a stand-in with the room's title (its own
+  /// paused song is not what plays).
+  Track? roomTrack(List<Track> queue) {
+    if (role.value == SpeakerRole.none) return null;
+    final p = path.value;
+    if (p != null) {
+      for (final t in queue) {
+        if (t.path == p) return t;
+      }
+    }
+    final t = title.value;
+    final host = hostName.value;
+    return t == null ? null : Track(id: '$roomTrackId$t', title: t, uri: '', album: host == null ? null : "$host's song");
+  }
+
+  /// The id of [roomTrack]'s stand-in for a friend's phone (not one of its own songs: no favourite).
+  static const roomTrackId = 'jora:';
 
   void stereo() {
     _host?.stereo();
@@ -333,6 +361,7 @@ class JoraSpeakerService extends GetxService {
     hostName.value = null;
     reconnecting.value = false;
     title.value = null;
+    path.value = null;
     timeline.value = null;
     errorMs.value = null;
     problem.value = null;
@@ -426,6 +455,20 @@ class JoraSpeakerService extends GetxService {
   }
 
   // ------------------------------------------------- the app's own playback
+
+  Future<void> _pauseOwn() async {
+    try {
+      if (Get.isRegistered<AudioPlayerService>() && AudioPlayerService.to.playing.value) {
+        await AudioPlayerService.to.pause();
+      }
+      if (Get.isRegistered<VideoSessionService>()) {
+        final v = VideoSessionService.to;
+        if (v.hasPlayer && v.player.state.playing) await v.player.pause();
+      }
+    } catch (e) {
+      debugPrint('[Speaker] pausing the music: $e');
+    }
+  }
 
   Future<void> _quietOthers() async {
     // Watch together follows the phone's video: pausing it for the room would pause the movie for every
