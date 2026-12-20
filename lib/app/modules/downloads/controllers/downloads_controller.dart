@@ -185,9 +185,8 @@ class DownloadsController extends GetxController {
         for (var i = 0; i < candidates.length; i++)
           if (present[i]) candidates[i],
       ];
-      await Get.toNamed(
-        Routes.videoPlayer,
-        arguments: VideoPlaylist(
+      await VideoPlaybackController.open(
+        VideoPlaylist(
           videos.map((c) => VideoItem.file(c.filePath, title: c.title)).toList(),
           videos.indexOf(t).clamp(0, videos.length - 1),
           null,

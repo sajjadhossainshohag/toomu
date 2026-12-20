@@ -242,9 +242,8 @@ class PrivateFolderController extends GetxController with WidgetsBindingObserver
     if (!_isOpen) return;
     if (PrivateVault.kindOf(f.path) == DownloadKind.file) return _openElsewhere(f);
     final media = files.where((x) => PrivateVault.kindOf(x.path) != DownloadKind.file).toList();
-    await Get.toNamed<void>(
-      Routes.videoPlayer,
-      arguments: VideoPlaylist.private([for (final m in media) VideoItem.file(m.path)], media.indexOf(f)),
+    await VideoPlaybackController.open(
+      VideoPlaylist.private([for (final m in media) VideoItem.file(m.path)], media.indexOf(f)),
     );
   }
 

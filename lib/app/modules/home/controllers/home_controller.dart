@@ -161,9 +161,8 @@ class HomeController extends GetxController with WidgetsBindingObserver {
         // "Open with Toomu" from a file manager / gallery.
         final uri = payload['uri'] as String?;
         if (uri != null) {
-          await Get.toNamed(
-            Routes.videoPlayer,
-            arguments: VideoPlaylist([
+          await VideoPlaybackController.open(
+            VideoPlaylist([
               VideoItem.file(uri, name: payload['name'] as String?),
             ]),
           );
@@ -328,7 +327,7 @@ class HomeController extends GetxController with WidgetsBindingObserver {
       _lastClipboardLink = id; // don't also offer it via the clipboard snackbar
       Get.closeAllSnackbars();
       openTab(HomeTabs.youtube);
-      unawaited(Get.find<YoutubeController>().openVideo(id));
+      unawaited(Get.find<YoutubeController>().openVideo(id, start: LinkParser.youtubeStart(text)));
       return true;
     }
     final url = RegExp(r'https?://\S+').firstMatch(text)?.group(0);
@@ -358,6 +357,7 @@ class HomeController extends GetxController with WidgetsBindingObserver {
     if (text == null) return;
     final id = LinkParser.youtubeVideoId(text);
     if (id == null || id == _lastClipboardLink) return;
+    final start = LinkParser.youtubeStart(text);
     _lastClipboardLink = id;
 
     showSnack(
@@ -368,7 +368,7 @@ class HomeController extends GetxController with WidgetsBindingObserver {
         onPressed: () {
           Get.closeCurrentSnackbar();
           openTab(HomeTabs.youtube);
-          Get.find<YoutubeController>().openVideo(id);
+          Get.find<YoutubeController>().openVideo(id, start: start);
         },
         child: const Text('Download'),
       ),

@@ -24,7 +24,6 @@ import '../../../data/models/video_item.dart';
 import '../../../data/models/yt_info.dart';
 import '../../../extractors/direct_file_extractor.dart';
 import '../../../extractors/extractors.dart';
-import '../../../routes/app_pages.dart';
 import '../../../services/browser_store.dart';
 import '../../../services/download_service.dart';
 import '../../../services/settings_service.dart';
@@ -893,10 +892,11 @@ class BrowserController extends GetxController {
     // The player sends these headers with every piece and key of a stream,
     // whatever their host, so a stream gets no cookies.
     final cookies = m.isStream ? '' : await _cookies(m.url);
-    await _run(false);
-    await Get.toNamed(
-      Routes.videoPlayer,
-      arguments: VideoPlaylist([
+    // Opened over the player (a description link): the video plays there and this page closes.
+    final overPlayer = Get.isRegistered<VideoPlaybackController>();
+    if (!overPlayer) await _run(false);
+    await VideoPlaybackController.open(
+      VideoPlaylist([
         VideoItem(
           uri: m.url,
           title: m.title,
@@ -905,7 +905,7 @@ class BrowserController extends GetxController {
         ),
       ]),
     );
-    await _run(true);
+    if (!overPlayer) await _run(true);
   }
 
   // ------------------------------------------------------------- image menu

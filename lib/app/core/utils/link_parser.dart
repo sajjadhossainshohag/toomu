@@ -31,6 +31,32 @@ abstract class LinkParser {
 
   static bool isYoutubeLink(String text) => youtubeVideoId(text) != null;
 
+  /// The moment a YouTube link in [text] starts at (`t=90`, `t=90s`, `t=1m30s`, `start=90`, `#t=1h2m3s`), as
+  /// YouTube plays a shared link with a time; null without one.
+  static Duration? youtubeStart(String text) {
+    for (final match in _urlRegex.allMatches(text.trim())) {
+      var link = match.group(0)!.replaceFirst(RegExp(r'[)\].,!?]+$'), '');
+      if (!link.toLowerCase().startsWith('http')) link = 'https://$link';
+      if (_fromUrl(link) == null) continue;
+      final uri = Uri.tryParse(link);
+      if (uri == null) continue;
+      final fragment = Uri.splitQueryString(uri.fragment);
+      final t = uri.queryParameters['t'] ?? uri.queryParameters['start'] ?? fragment['t'];
+      return t == null ? null : _seconds(t);
+    }
+    return null;
+  }
+
+  static Duration? _seconds(String t) {
+    final plain = int.tryParse(t.endsWith('s') ? t.substring(0, t.length - 1) : t);
+    if (plain != null) return plain > 0 ? Duration(seconds: plain) : null;
+    final m = RegExp(r'^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$').firstMatch(t);
+    if (m == null || m.group(0)!.isEmpty) return null;
+    int n(int g) => int.parse(m.group(g) ?? '0');
+    final d = Duration(hours: n(1), minutes: n(2), seconds: n(3));
+    return d > Duration.zero ? d : null;
+  }
+
   /// Sites whose posts yt-dlp downloads: a post's link has one of these path parts.
   static const _socialVideoPaths = {
     'instagram.com': {'reel', 'reels', 'p', 'tv'},

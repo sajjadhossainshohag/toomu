@@ -100,17 +100,7 @@ abstract final class DescriptionParts {
     return LinkParser.youtubeVideoId(url);
   }
 
-  /// `t=90`, `t=1m30s` or `t=90s`.
-  static Duration? _offset(String url) {
-    final t = Uri.tryParse(url)?.queryParameters['t'] ?? Uri.tryParse(url)?.queryParameters['start'];
-    if (t == null) return null;
-    final plain = int.tryParse(t.replaceAll('s', ''));
-    if (plain != null) return Duration(seconds: plain);
-    final m = RegExp(r'^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$').firstMatch(t);
-    if (m == null || m.group(0)!.isEmpty) return null;
-    int n(int g) => int.parse(m.group(g) ?? '0');
-    return Duration(hours: n(1), minutes: n(2), seconds: n(3));
-  }
+  static Duration? _offset(String url) => LinkParser.youtubeStart(url);
 
   static String _short(String url) => url.length <= maxLinkChars ? url : '${url.substring(0, maxLinkChars)}...';
 }

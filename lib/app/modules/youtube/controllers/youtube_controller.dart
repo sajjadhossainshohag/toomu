@@ -593,7 +593,7 @@ class YoutubeController extends GetxController {
     final text = input.trim();
     if (text.isEmpty) return;
     final id = LinkParser.youtubeVideoId(text);
-    if (id != null) return openVideo(id);
+    if (id != null) return openVideo(id, start: LinkParser.youtubeStart(text));
     final list = LinkParser.youtubeCollection(text);
     if (list != null) return openCollection(list);
     if (TiktokService.linkIn(text) != null || LinkParser.socialVideo(text) != null) {
@@ -754,9 +754,21 @@ class YoutubeController extends GetxController {
   /// match; the sheet asks the user to pick one.
   final candidates = <Video>[].obs;
 
-  Future<void> openVideo(String videoId, {Video? known}) async {
+  /// The format sheet for [videoId]; [start]: the moment a shared link pointed at (Watch starts there).
+  Future<void> openVideo(String videoId, {Video? known, Duration? start}) async {
     selectedVideo.value = known == null ? null : VideoMeta.fromVideo(known);
     _resetSheet();
+    _sheetStart = start;
+    await showFormats(videoId);
+  }
+
+  /// Where Watch in the format sheet starts (a link's `t=`), or null.
+  Duration? _sheetStart;
+
+  /// Shows the format sheet and looks the video's formats up (a stand-in in tests, which have no network).
+  @protected
+  @visibleForTesting
+  Future<void> showFormats(String videoId) async {
     _showSheet();
     await _loadFormats(videoId);
   }
@@ -1084,6 +1096,7 @@ class YoutubeController extends GetxController {
       video.title,
       info: _info,
       duration: video.duration,
+      start: _sheetStart,
       beforeOpen: () => Get.back(), // the sheet
     );
   }
@@ -1207,6 +1220,7 @@ class YoutubeController extends GetxController {
     YtInfo? info,
     Duration? duration,
     bool replace = false,
+    Duration? start,
     required VoidCallback beforeOpen,
   }) async {
     beforeOpen();
@@ -1233,15 +1247,11 @@ class YoutubeController extends GetxController {
       [VideoItem(uri: '', title: title, remoteKey: 'yt:$id', duration: duration)],
       0,
       resolve,
+      start,
     );
-    if (replace && Get.isRegistered<VideoPlaybackController>()) {
-      // Up next plays in the open player: a second player route would find this one's controller (GetX keeps it
-      // while registered) and never load the new video.
-      await Get.find<VideoPlaybackController>().load(args);
-      return;
-    }
     if (!replace) _watchedBefore.clear();
-    await Get.toNamed<void>(Routes.videoPlayer, arguments: args);
+    // Up next, or another video's Watch over the open player (a link shared from another app): it plays there.
+    await VideoPlaybackController.open(args);
   }
 
   Future<VideoItem> resolveStream(String id, String title, {YtInfo? info, Duration? duration}) async {

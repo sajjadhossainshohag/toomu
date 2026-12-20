@@ -154,7 +154,7 @@ class VideosController extends GetxController {
 
   /// Plays [item] with the rest of [list] as its playlist (next/previous).
   Future<void> play(List<VideoItem> list, VideoItem item) async {
-    await Get.toNamed(Routes.videoPlayer, arguments: VideoPlaylist(list, list.indexOf(item)));
+    await VideoPlaybackController.open(VideoPlaylist(list, list.indexOf(item)));
     watchedVersion.value++;
   }
 

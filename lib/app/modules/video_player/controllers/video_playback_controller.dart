@@ -38,6 +38,7 @@ import '../../watch_together/views/watch_together_sheet.dart';
 import '../../tv_link/views/tv_link_sheet.dart';
 import '../../../services/watch_together_service.dart';
 import '../views/player_menu_sheet.dart';
+import '../../../routes/app_pages.dart';
 
 /// What to play: a list (e.g. a folder) and where to start.
 class VideoPlaylist {
@@ -94,6 +95,18 @@ enum _Drag { seek, brightness, volume, zoom, dismiss }
 /// to skip ±10 s, pinch to zoom — and lock, aspect, rotate, speed, tracks,
 /// playlist and resume.
 class VideoPlaybackController extends GetxController with WidgetsBindingObserver {
+  /// Plays [args] in the player: the open one when there is one (under a sheet, the in-app browser opened from
+  /// a description link…), brought back to the top; else a new player screen, waited for until it closes. A
+  /// second player screen would find the open one's controller (GetX keeps it while registered) and never load
+  /// [args]: the old video stayed on screen.
+  static Future<void> open(VideoPlaylist args) async {
+    if (Get.isRegistered<VideoPlaybackController>()) {
+      Get.until((route) => route.settings.name == Routes.videoPlayer || route.isFirst);
+      return Get.find<VideoPlaybackController>().load(args);
+    }
+    await Get.toNamed<void>(Routes.videoPlayer, arguments: args);
+  }
+
   /// The player lives in [VideoSessionService] so audio can continue after
   /// this screen closes (background play) and the screen can re-join it.
   final _session = VideoSessionService.to;

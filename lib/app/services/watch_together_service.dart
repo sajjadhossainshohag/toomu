@@ -11,7 +11,6 @@ import '../modules/video_player/controllers/video_playback_controller.dart';
 import '../modules/watch_together/room.dart';
 import '../modules/watch_together/together_session.dart';
 import '../modules/youtube/controllers/youtube_controller.dart';
-import '../routes/app_pages.dart';
 import '../widgets/app_snackbar.dart';
 import 'tv_link_service.dart';
 import 'video_session_service.dart';
@@ -169,9 +168,9 @@ class WatchTogetherService extends GetxService {
     } else {
       final args = VideoPlaylist([VideoItem(uri: url!, title: media.title)]);
       if (Get.isRegistered<VideoPlaybackController>()) {
-        await Get.find<VideoPlaybackController>().load(args);
+        await VideoPlaybackController.open(args);
       } else {
-        unawaited(Get.toNamed<void>(Routes.videoPlayer, arguments: args));
+        unawaited(VideoPlaybackController.open(args)); // waits until the player closes
       }
     }
     final end = DateTime.now().add(const Duration(seconds: 30));
