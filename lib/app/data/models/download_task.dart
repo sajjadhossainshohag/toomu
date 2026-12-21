@@ -49,6 +49,7 @@ class DownloadTask {
     this.subtitles = const {},
     int totalBytes = 0,
     int receivedBytes = 0,
+    this.fileVersion,
     DownloadStatus status = DownloadStatus.queued,
     String? error,
   }) : totalBytes = totalBytes.obs,
@@ -96,6 +97,11 @@ class DownloadTask {
 
   final RxInt totalBytes;
   final RxInt receivedBytes;
+
+  /// Direct downloads: the file's version as its site gave it (ETag, else Last-Modified) when the download
+  /// started. A resume that gets another version starts again: a file replaced by one of the same size was
+  /// joined from both.
+  String? fileVersion;
   final Rx<DownloadStatus> status;
   final RxnString error;
 
@@ -171,6 +177,7 @@ class DownloadTask {
     'createdAt': createdAt.toIso8601String(),
     'totalBytes': totalBytes.value,
     'receivedBytes': receivedBytes.value,
+    if (fileVersion != null) 'fileVersion': fileVersion,
     'status': status.value.name,
     'error': error.value,
   };
@@ -203,6 +210,7 @@ class DownloadTask {
     createdAt: DateTime.parse(json['createdAt'] as String),
     totalBytes: json['totalBytes'] as int? ?? 0,
     receivedBytes: json['receivedBytes'] as int? ?? 0,
+    fileVersion: json['fileVersion'] as String?,
     status:
         DownloadStatus.values.asNameMap()[json['status']] ??
         DownloadStatus.paused,

@@ -130,7 +130,9 @@ void main() {
       expect(addressTarget('http://x.org/a'), 'http://x.org/a');
       expect(addressTarget('192.168.0.1:8080/admin'), 'https://192.168.0.1:8080/admin');
       expect(addressTarget('avatar last airbender'), 'https://www.google.com/search?q=avatar+last+airbender');
-      expect(addressTarget('node.js'), 'https://node.js', reason: 'host-like text is an address');
+      expect(addressTarget('nodejs.org'), 'https://nodejs.org', reason: 'host-like text is an address');
+      // ".js" is no top-level domain: Chrome searches it (browser_scenarios_test has more).
+      expect(addressTarget('node.js'), 'https://www.google.com/search?q=node.js');
       expect(addressTarget('hello'), 'https://www.google.com/search?q=hello');
     });
 

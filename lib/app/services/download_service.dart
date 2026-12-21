@@ -1713,15 +1713,18 @@ class DownloadService extends GetxService {
       token: token,
       onBytes: onBytes,
       knownTotal: task.totalBytes.value,
-      onTotal: (total) async {
-        // A different size means the file at this link changed: its old bytes
+      onTotal: (total, version) async {
+        // A different size or version means the file at this link changed: its old bytes
         // must not be joined with the new ones.
-        if (total > 0 && task.totalBytes.value > 0 && total != task.totalBytes.value) {
+        final resized = total > 0 && task.totalBytes.value > 0 && total != task.totalBytes.value;
+        final replaced = version != null && task.fileVersion != null && version != task.fileVersion;
+        if (resized || replaced) {
           for (final p in _tempPathsOf(task)) {
             await _deleteQuietly(p);
           }
         }
         task.totalBytes.value = total;
+        if (version != null) task.fileVersion = version;
       },
     );
   }
@@ -1735,7 +1738,8 @@ class DownloadService extends GetxService {
     required CancelToken token,
     required void Function(int) onBytes,
     int knownTotal = 0,
-    Future<void> Function(int total)? onTotal,
+    /// The file's size, and its version (ETag, else Last-Modified) when the site gives one.
+    Future<void> Function(int total, String? version)? onTotal,
   }) async {
     // The first piece doubles as the size check: no extra round trip before the download starts.
     final first = await _dio.get<ResponseBody>(
@@ -1755,7 +1759,7 @@ class DownloadService extends GetxService {
         final whole = int.tryParse(range.split('/').last) ?? 0;
         if (whole > 0) (total, ranges) = (whole, true);
       }
-      await onTotal?.call(total);
+      await onTotal?.call(total, first.headers.value('etag') ?? first.headers.value('last-modified'));
       opened = null;
       await _fetch(
         total: total,

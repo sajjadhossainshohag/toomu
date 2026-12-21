@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
 import '../core/utils/host_os.dart';
+import '../core/utils/queue_shuffle_order.dart';
 import '../core/values/app_constants.dart';
 import '../data/models/track.dart';
 import 'storage_service.dart';
@@ -65,6 +66,11 @@ class AudioPlayerService extends GetxService {
   }
 
   bool get hasMedia => current != null;
+
+  /// The play order with shuffle on, made for each list played (see [QueueShuffleOrder]).
+  QueueShuffleOrder? _order;
+
+  QueueShuffleOrder _newOrder() => _order = QueueShuffleOrder(playing: () => _player?.currentIndex);
 
   AudioPlayerService init() {
     favorites.addAll(
@@ -190,6 +196,7 @@ class AudioPlayerService extends GetxService {
         restored.tracks.map((t) => t.toAudioSource()).toList(),
         initialIndex: restored.index,
         initialPosition: restored.position,
+        shuffleOrder: _newOrder(),
       );
     } catch (e) {
       debugPrint('[Audio] last queue not restored: $e');
@@ -236,6 +243,7 @@ class AudioPlayerService extends GetxService {
         tracks.map((t) => t.toAudioSource()).toList(),
         initialIndex: index,
         initialPosition: position,
+        shuffleOrder: _newOrder(),
       );
       player.play();
       return true;
@@ -278,15 +286,35 @@ class AudioPlayerService extends GetxService {
     // stop() can re-emit the old index; the queue is empty so it's ignored.
     currentIndex.value = null;
   }
-  Future<void> next() => player.seekToNext();
+  Future<void> next() async {
+    final i = _step(1);
+    if (i != null) await player.seek(Duration.zero, index: i);
+  }
 
   /// MX behaviour: "previous" restarts the track if > 3s in.
   Future<void> previous() async {
-    if (player.position > const Duration(seconds: 3) || !player.hasPrevious) {
+    final i = _step(-1);
+    if (player.position > const Duration(seconds: 3) || i == null) {
       await player.seek(Duration.zero);
     } else {
-      await player.seekToPrevious();
+      await player.seek(Duration.zero, index: i);
     }
+  }
+
+  /// The song [offset] away in play order. With Repeat one too (just_audio's own Next and Previous stayed on
+  /// the same song then), and past either end only with a repeat on.
+  int? _step(int offset) {
+    final order = player.effectiveIndices;
+    final i = player.currentIndex;
+    if (order.isEmpty || i == null) return null;
+    final at = order.indexOf(i);
+    if (at < 0) return null;
+    var to = at + offset;
+    if (to < 0 || to >= order.length) {
+      if (player.loopMode == LoopMode.off) return null;
+      to %= order.length;
+    }
+    return order[to];
   }
 
   Future<void> seek(Duration d) => player.seek(d);
@@ -325,6 +353,7 @@ class AudioPlayerService extends GetxService {
     }
     final at = (currentIndex.value ?? -1) + 1;
     queue.insert(at, t);
+    _order?.pending = QueueInsert.next;
     await player.insertAudioSource(at, t.toAudioSource());
   }
 
@@ -334,6 +363,7 @@ class AudioPlayerService extends GetxService {
       return;
     }
     queue.add(t);
+    _order?.pending = QueueInsert.end;
     await player.addAudioSource(t.toAudioSource());
   }
 
@@ -360,6 +390,7 @@ class AudioPlayerService extends GetxService {
     if (from == to) return;
     final t = queue.removeAt(from);
     queue.insert(to, t);
+    _order?.pending = QueueInsert.move;
     await player.moveAudioSource(from, to);
   }
 
@@ -481,7 +512,9 @@ class AudioPlayerService extends GetxService {
   // it again); Next, reordering or removing songs change the index too.
   void _onDiscontinuity(PositionDiscontinuity d) {
     if (d.reason == PositionDiscontinuityReason.autoAdvance && sleepMode.value == SleepMode.endOfTrack) {
-      player.pause();
+      // Not from inside just_audio's event: its pause() threw there ("already firing") before telling the
+      // phone, so the screen said paused and the music played on.
+      scheduleMicrotask(player.pause);
       cancelSleepTimer();
     }
   }

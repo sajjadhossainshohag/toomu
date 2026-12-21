@@ -21,6 +21,9 @@ abstract class TogetherPlayer {
   Future<void> pause();
   Future<void> seek(Duration to);
 
+  /// Plays at [rate] (1 = normal speed).
+  Future<void> setRate(double rate);
+
   /// What plays now, as the room shares it ([WatchMedia.youtube], or a file with its [file] path); null for
   /// what can't be shared (nothing open, a browser stream).
   ({WatchMedia media, String? file})? get shareable;
@@ -149,10 +152,22 @@ class HostSession {
   late final Timer _heartbeat;
   bool _held = false;
   WatchMedia? _media;
+  PlayState? _sent;
 
   void _sendMedia() {
     final s = player.shareable;
-    if (s == null || s.media == _media) return;
+    if (s == null) {
+      // Something that can't be shared (a web page's stream): friends wait paused where they are. Sending on
+      // would have given them this video's place in the last one.
+      final last = _sent;
+      if (_media != null && last != null) {
+        final now = RoomClock.now();
+        room.sendState(_sent = PlayState(playing: false, position: last.positionAt(now), at: now, rate: last.rate));
+      }
+      _media = null;
+      return;
+    }
+    if (s.media == _media) return;
     _media = s.media;
     room.load(s.media, filePath: s.file);
     _sendState();
@@ -160,7 +175,7 @@ class HostSession {
 
   void _sendState() {
     if (_media == null) return;
-    room.sendState(PlayState(
+    room.sendState(_sent = PlayState(
       playing: player.playing,
       position: player.position,
       at: RoomClock.now(),
@@ -168,8 +183,9 @@ class HostSession {
     ));
   }
 
-  Future<void> _apply(({bool? playing, Duration? position}) c) async {
+  Future<void> _apply(({bool? playing, Duration? position, double? rate}) c) async {
     _intents.expect(playing: c.playing, position: c.position);
+    if (c.rate != null && c.rate != player.rate) await player.setRate(c.rate!);
     if (c.position != null) await player.seek(c.position!);
     if (c.playing == true) await player.play();
     if (c.playing == false) await player.pause();
@@ -193,8 +209,24 @@ class GuestSession {
     _subs = [
       room.loads.listen(_load),
       room.states.listen((_) => _follow()),
+      player.rates.listen(_rateChanged),
     ];
     _check = Timer.periodic(followEvery, (_) => _follow());
+  }
+
+  /// The speed the room set on this phone, or this phone asked the room for (and when).
+  (double, DateTime)? _roomRate, _askedRate;
+
+  /// This phone's own speed pick goes to the host, which plays it for everyone.
+  void _rateChanged(double rate) {
+    if (_opened == null) return;
+    if (_Intents._ours(_roomRate) == rate) {
+      _roomRate = null;
+      return;
+    }
+    if (room.state?.rate == rate) return;
+    _askedRate = (rate, DateTime.now());
+    room.request(rate: rate);
   }
 
   /// How often a guest checks it is still with the host.
@@ -229,6 +261,13 @@ class GuestSession {
   Future<void> _follow() async {
     final state = room.state, at = room.hostPosition;
     if (state == null || at == null || _opened == null || player.duration == Duration.zero) return;
+    // The host's speed, so this phone doesn't fall behind or run ahead (not while its own pick is on its way).
+    final asked = _Intents._ours(_askedRate);
+    if (asked != null && asked == state.rate) _askedRate = null;
+    if (asked == null && player.rate != state.rate) {
+      _roomRate = (state.rate, DateTime.now());
+      await player.setRate(state.rate);
+    }
     final seek = SyncRules.correction(player.position, at);
     if (seek == null && player.playing == state.playing) return;
     final playing = player.playing == state.playing ? null : state.playing;

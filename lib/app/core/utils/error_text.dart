@@ -74,7 +74,7 @@ abstract class ErrorText {
       if (code == 403) {
         return host.endsWith('googlevideo.com') || host.contains('youtube')
             ? 'YouTube refused the download (403). Tap retry.'
-            : 'The server refused the download (403). Tap retry.';
+            : 'The server refused the download (403): the link may have expired. Download it again from its page.';
       }
       if (code != null) return 'Server error ($code).';
       if (e.error is SocketException) return 'No internet connection.';

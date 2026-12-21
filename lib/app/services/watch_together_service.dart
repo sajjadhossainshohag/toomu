@@ -217,6 +217,8 @@ class _AppPlayer implements TogetherPlayer {
   Future<void> pause() async => _p?.pause();
   @override
   Future<void> seek(Duration to) async => _p?.seek(to);
+  @override
+  Future<void> setRate(double rate) async => _p?.setRate(rate);
 
   @override
   ({WatchMedia media, String? file})? get shareable {

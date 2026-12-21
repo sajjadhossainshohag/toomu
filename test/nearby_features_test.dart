@@ -82,7 +82,7 @@ void main() {
     final watchRoom = RoomHost('Pixel 8');
     final watchPort = await watchRoom.start(port: 0);
     addTearDown(watchRoom.stop);
-    final commands = <({bool? playing, Duration? position})>[];
+    final commands = <({bool? playing, Duration? position, double? rate})>[];
     watchRoom.commands.listen(commands.add);
     final together = WatchTogetherService.to;
     expect(await together.join('127.0.0.1', watchPort), isTrue);

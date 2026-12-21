@@ -44,6 +44,12 @@ class FakePlayer implements TogetherPlayer {
     _positions.add(position = to);
   }
 
+  @override
+  Future<void> setRate(double r) async => _rates.add(rate = r);
+
+  /// The person picking a playback speed.
+  void userRate(double r) => _rates.add(rate = r);
+
   /// The person using this phone.
   void userPlay(bool p) => _playing.add(playing = p);
   void userSeek(Duration to) => _positions.add(position = to);

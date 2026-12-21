@@ -194,7 +194,7 @@ class RoomHost {
   var _nextId = 1;
   // A guest's own random token -> its number, so a friend back from a Wi-Fi blip is the same member.
   final _ids = <String, int>{};
-  final _commands = StreamController<({bool? playing, Duration? position})>.broadcast();
+  final _commands = StreamController<({bool? playing, Duration? position, double? rate})>.broadcast();
   final _messages = StreamController<({int from, Map message})>.broadcast();
   final guestNames = ValueNotifier<List<String>>(const []);
 
@@ -207,7 +207,7 @@ class RoomHost {
   int? get port => _server?.port;
 
   /// A guest asked to play, pause or seek: the host's player does it (and [sendState] tells everyone).
-  Stream<({bool? playing, Duration? position})> get commands => _commands.stream;
+  Stream<({bool? playing, Duration? position, double? rate})> get commands => _commands.stream;
 
   /// Messages of the room's own kind from a guest (a type this class doesn't handle itself), with who sent it.
   Stream<({int from, Map message})> get messages => _messages.stream;
@@ -349,11 +349,12 @@ class RoomHost {
           case 'ping':
             _send(ws, jsonEncode({'t': 'pong', 'c': m['c'], 'h': _now()}));
           case 'cmd':
-            final pos = m['pos'];
+            final pos = m['pos'], rate = m['rate'];
             if (!_commands.isClosed) {
               _commands.add((
                 playing: m['playing'] is bool ? m['playing'] as bool : null,
                 position: pos is num ? Duration(milliseconds: pos.toInt()) : null,
+                rate: rate is num && rate >= 0.25 && rate <= 4 ? rate.toDouble() : null,
               ));
             }
           default:
@@ -598,11 +599,12 @@ class RoomGuest {
     );
   }
 
-  /// Asks the host to play or pause and/or jump to [position].
-  void request({bool? playing, Duration? position}) => _sendHost({
+  /// Asks the host to play or pause, jump to [position] and/or play at [rate].
+  void request({bool? playing, Duration? position, double? rate}) => _sendHost({
         't': 'cmd',
         'playing': ?playing,
         'pos': ?position?.inMilliseconds,
+        'rate': ?rate,
       });
 
   Future<void> leave() async {

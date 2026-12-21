@@ -1,4 +1,5 @@
 import 'browsing_data.dart';
+import 'top_level_domains.dart';
 
 /// The new-tab page (a Flutter screen, not a web page).
 const newTabUrl = 'toomu://newtab';
@@ -21,9 +22,18 @@ bool looksLikeAddress(String text) {
   if (t.isEmpty || t.contains(' ')) return false;
   if (RegExp(r'^[a-z][a-z0-9+.-]*://', caseSensitive: false).hasMatch(t)) return true;
   if (RegExp(r'^localhost(:\d+)?(/.*)?$', caseSensitive: false).hasMatch(t)) return true;
-  // host.tld[:port][/path], or an IP address
-  return RegExp(r'^[^\s/?#]+\.[a-z0-9-]{2,}(:\d+)?([/?#].*)?$', caseSensitive: false).hasMatch(t) ||
-      RegExp(r'^\d{1,3}(\.\d{1,3}){3}(:\d+)?([/?#].*)?$').hasMatch(t);
+  if (RegExp(r'^\d{1,3}(\.\d{1,3}){3}(:\d+)?([/?#].*)?$').hasMatch(t)) return true; // an IP address
+  // host.tld[:port][/path], where tld is a real one: "3.14", "node.js" and "mr.bean" are searched for.
+  final m = RegExp(r'^[^\s/?#]+\.([^\s/?#:.]{2,})(:\d+)?([/?#].*)?$').firstMatch(t);
+  if (m == null) return false;
+  final tld = m[1]!.toLowerCase();
+  return topLevelDomains.contains(tld) || tld.startsWith('xn--');
+}
+
+/// A page on YouTube (youtube.com or one of its own hosts, not a site with the name inside its own).
+bool _onYoutube(String url) {
+  final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  return host == 'youtube.com' || host.endsWith('.youtube.com');
 }
 
 /// Where typing [input] and pressing Go leads: the address, or a search
@@ -33,7 +43,7 @@ String addressTarget(String input, {String currentUrl = ''}) {
   if (looksLikeAddress(text)) {
     return RegExp(r'^[a-z][a-z0-9+.-]*://', caseSensitive: false).hasMatch(text) ? text : 'https://$text';
   }
-  if (Uri.tryParse(currentUrl)?.host.contains('youtube.com') ?? false) {
+  if (_onYoutube(currentUrl)) {
     return 'https://m.youtube.com/results?search_query=${Uri.encodeQueryComponent(text)}';
   }
   return googleSearch(text);
