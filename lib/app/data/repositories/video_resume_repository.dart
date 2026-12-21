@@ -35,6 +35,17 @@ class VideoResumeRepository {
     return (p.inMilliseconds / duration.inMilliseconds).clamp(0, 1).toDouble();
   }
 
+  /// The files are gone (deleted, or moved to the private folder, whose
+  /// names must not stay in this backed-up list).
+  Future<void> forget(Iterable<String> keys) async {
+    final all = _all();
+    final before = all.length;
+    keys.forEach(all.remove);
+    if (all.length == before) return;
+    await _storage.write(storageKey, all);
+    changed.value++;
+  }
+
   Future<void> save(String key, Duration position, Duration duration) async {
     final all = _all()..remove(key);
     final done = duration > Duration.zero && position >= duration - margin;

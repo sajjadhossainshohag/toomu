@@ -74,14 +74,16 @@ class FeedCategory {
 }
 
 class YoutubeController extends GetxController {
-  /// [random], [search] and [account] are for tests (deterministic picks,
+  /// [random], [search], [account] and [provider] are for tests (deterministic picks,
   /// no network).
   YoutubeController({
     Random? random,
     Future<FeedPage> Function(String query)? search,
     Future<List<String>> Function(String typed)? suggest,
     AccountFeed? account,
-  }) : _random = random ?? Random(),
+    YoutubeProvider? provider,
+  }) : _yt = provider ?? YoutubeProvider(),
+       _random = random ?? Random(),
        _searchOverride = search,
        _suggestOverride = suggest,
        _accountOverride = account;
@@ -91,7 +93,7 @@ class YoutubeController extends GetxController {
   final Future<List<String>> Function(String typed)? _suggestOverride;
   final AccountFeed? _accountOverride;
 
-  final YoutubeProvider _yt = YoutubeProvider();
+  final YoutubeProvider _yt;
 
   /// Shared with the feed's preview: its lookup is then the tap's (kept like a press's prefetch).
   YoutubeProvider get provider => _yt;
@@ -769,14 +771,17 @@ class YoutubeController extends GetxController {
   @protected
   @visibleForTesting
   Future<void> showFormats(String videoId) async {
-    _showSheet();
+    showSheet();
     await _loadFormats(videoId);
   }
 
   /// The sheet led to a download / playback (its yt-dlp lookup is needed).
   bool _sheetUsed = false;
 
-  void _showSheet() {
+  /// Opens the sheet's widget (nothing in tests that drive the sheet's lookups alone).
+  @protected
+  @visibleForTesting
+  void showSheet() {
     _sheetUsed = false;
     Get.bottomSheet(const FormatSheet(), isScrollControlled: true).then((_) {
       // Closed without downloading or playing: stop the yt-dlp lookup still
@@ -809,7 +814,7 @@ class YoutubeController extends GetxController {
     _resetSheet();
     formatsStatus.value = 'Finding the video…';
     _loadingId = null;
-    _showSheet();
+    showSheet();
     try {
       final query = [
         title,
@@ -901,6 +906,8 @@ class YoutubeController extends GetxController {
         _yt
             .video(videoId)
             .then((v) {
+              // Not when another video's sheet opened meanwhile: Download would have saved this one.
+              if (_sheetVideoId != videoId) return;
               if (selectedVideo.value == null ||
                   selectedVideo.value!.id.isEmpty) {
                 selectedVideo.value = VideoMeta.fromVideo(v);

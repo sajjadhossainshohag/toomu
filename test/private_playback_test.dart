@@ -56,4 +56,14 @@ void main() {
     await s.stopIfPlaying(['/storage/emulated/0/Movies/Clip.mp4']);
     expect(s.inBackground.value, isFalse);
   });
+
+  testWidgets('a video watched halfway and then moved to the private folder leaves no resume position under its old name', (tester) async {
+    final s = await session(tester, private: false);
+    const path = '/storage/emulated/0/Movies/Clip.mp4';
+    await tester.runAsync(() => VideoResumeRepository.instance.save(path, const Duration(minutes: 20), const Duration(minutes: 90)));
+    expect(VideoResumeRepository.instance.positionOf(path), isNotNull);
+    s.debugActive = false; // watched earlier, not playing now
+    await tester.runAsync(() => s.stopIfPlaying([path]));
+    expect(VideoResumeRepository.instance.positionOf(path), isNull);
+  });
 }

@@ -245,9 +245,14 @@ class VideoSessionService extends GetxService {
     await stop();
   }
 
+  /// The files are gone (deleted, or moved to the private folder): stop the
+  /// one playing, and forget where each was left off (after the stop, which
+  /// saves it).
   Future<void> stopIfPlaying(Iterable<String> paths) async {
+    final gone = paths.toList();
     final path = current?.path;
-    if (_active && path != null && paths.contains(path)) await stop();
+    if (_active && path != null && gone.contains(path)) await stop();
+    await VideoResumeRepository.instance.forget(gone);
   }
 
   /// Ends the session (mini bar ✕, notification Close, music starting…).

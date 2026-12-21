@@ -44,6 +44,9 @@ class MediaCapture {
   final Set<String> _partOfMaster = {};
   final Set<String> _segmentKeys = {};
   final Map<String, List<String>> _byKey = {};
+  // What the page told about a link again while it was still being checked
+  // (the <video>'s length and size come once its metadata loads).
+  final Map<String, List<Map<String, dynamic>>> _later = {};
   final Queue<Map<String, dynamic>> _queue = Queue();
   int _probing = 0;
   int _generation = 0;
@@ -73,6 +76,7 @@ class MediaCapture {
     _partOfMaster.clear();
     _segmentKeys.clear();
     _byKey.clear();
+    _later.clear();
     _queue.clear();
     _generation++;
   }
@@ -135,6 +139,9 @@ class MediaCapture {
       mediaUrl: url,
     );
     applyElement(media, m);
+    for (final later in _later.remove(url) ?? const <Map<String, dynamic>>[]) {
+      applyElement(media, later);
+    }
     _add(media, fromRequest: m['source'] == 'request');
   }
 
@@ -267,6 +274,8 @@ class MediaCapture {
         return;
       }
     }
+    // Still being checked: applied once it is in.
+    (_later[url] ??= []).add(m);
   }
 
   @visibleForTesting

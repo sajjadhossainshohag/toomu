@@ -43,8 +43,8 @@ class Track {
     return (a == null || a.isEmpty || a == '<unknown>') ? null : a;
   }
 
-  String get displayAlbum =>
-      (album == null || album!.isEmpty) ? 'Unknown album' : album!;
+  /// Untagged files (MediaStore's `<unknown>` too) are under "Unknown album".
+  String get displayAlbum => subtitle ?? 'Unknown album';
 
   String? get folder {
     if (path == null) return null;

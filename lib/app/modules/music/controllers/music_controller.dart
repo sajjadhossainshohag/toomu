@@ -30,7 +30,11 @@ class MusicCollection {
 }
 
 class MusicController extends GetxController {
-  final LocalMusicProvider _provider = LocalMusicProvider();
+  /// Where the songs come from (the phone's music library; a stand-in in tests).
+  @visibleForTesting
+  static LocalMusicProvider Function() newProvider = LocalMusicProvider.new;
+
+  final LocalMusicProvider _provider = newProvider();
   final AudioPlayerService audio = AudioPlayerService.to;
 
   static const tabs = <String>['Songs', 'Albums', 'Folders', 'Favorites'];
@@ -134,8 +138,11 @@ class MusicController extends GetxController {
     return _sorted = all;
   }
 
-  List<MusicCollection> get albums => _group((t) => t.displayAlbum, null);
+  List<MusicCollection> get albums => _group((t) => t.displayAlbum, (t) => t.displayAlbum, null);
+
+  // By the whole path: the phone's Music and an SD card's Music are two folders with the same name.
   List<MusicCollection> get folders => _group(
+        (t) => t.folder ?? '',
         (t) => t.folder?.split('/').last ?? 'Unknown',
         (t) => t.folder ?? '',
       );
@@ -144,7 +151,7 @@ class MusicController extends GetxController {
       _filteredSongs().where((t) => audio.favorites.contains(t.id)).toList();
 
   List<MusicCollection> _group(
-      String Function(Track) key, String Function(Track)? sub) {
+      String Function(Track) key, String Function(Track) title, String Function(Track)? sub) {
     final map = <String, List<Track>>{};
     for (final t in _filteredSongs()) {
       map.putIfAbsent(key(t), () => []).add(t);
@@ -153,7 +160,7 @@ class MusicController extends GetxController {
       final n = e.value.length;
       final count = '$n song${n == 1 ? '' : 's'}';
       return MusicCollection(
-        title: e.key,
+        title: title(e.value.first),
         subtitle: sub == null ? count : '${sub(e.value.first)} • $count',
         tracks: e.value,
       );
