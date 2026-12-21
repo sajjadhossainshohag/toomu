@@ -168,9 +168,13 @@ class DownloadsController extends GetxController {
 
   Future<void> _open(DownloadTask t, {Duration? at}) async {
     if (t.kind == DownloadKind.audio) {
-      final audioTasks = completed
-          .where((c) => c.kind == DownloadKind.audio)
-          .toList();
+      // Only songs still on the phone: a deleted one would stop the player when it came up.
+      final candidates = completed.where((c) => c.kind == DownloadKind.audio).toList();
+      final present = await Future.wait(candidates.map((c) => File(c.filePath).exists()));
+      final audioTasks = [
+        for (var i = 0; i < candidates.length; i++)
+          if (present[i] || candidates[i] == t) candidates[i],
+      ];
       final tracks = audioTasks.map(_toTrack).toList();
       await AudioPlayerService.to.playTracks(
         tracks,
@@ -308,6 +312,7 @@ class DownloadsController extends GetxController {
     );
     if (choice == null) return;
     final done = completed;
+    if (choice.deleteFiles) await VideoSessionService.to.stopIfPlaying(done.map((t) => t.filePath));
     final freed = await _service.clearCompleted(
       deleteFiles: choice.deleteFiles,
     ) + (choice.deleteFiles ? await _deleteKept(done) : 0);

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/utils/natural_order.dart';
 import '../../../core/utils/error_text.dart';
 import '../../../data/models/track.dart';
 import '../../../data/providers/local_music_provider.dart';
@@ -127,8 +128,7 @@ class MusicController extends GetxController {
     if (cached != null && _sortedBy == by) return cached;
     switch (by) {
       case SongSort.title:
-        final keys = {for (final t in all) t: t.title.toLowerCase()};
-        all.sort((a, b) => keys[a]!.compareTo(keys[b]!));
+        all.sort((a, b) => compareNatural(a.title, b.title));
       case SongSort.recent:
         all.sort((a, b) => (b.dateAdded ?? 0).compareTo(a.dateAdded ?? 0));
       case SongSort.duration:
@@ -165,7 +165,7 @@ class MusicController extends GetxController {
         tracks: e.value,
       );
     }).toList()
-      ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      ..sort((a, b) => compareNatural(a.title, b.title));
     return groups;
   }
 

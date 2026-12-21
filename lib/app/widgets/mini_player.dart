@@ -10,6 +10,7 @@ import '../core/theme/brand_colors.dart';
 import '../core/theme/color_constants.dart';
 import '../core/theme/design_metrics.dart';
 import '../routes/app_pages.dart';
+import '../data/models/video_item.dart';
 import '../data/providers/local_video_provider.dart';
 import '../services/audio_player_service.dart';
 import '../services/video_session_service.dart';
@@ -32,7 +33,11 @@ class MiniPlayer extends StatelessWidget {
       // A video playing in the background takes the mini bar's place (minimized, it is in the corner instead).
       final session = VideoSessionService.to;
       if (session.minimized.value) return const SizedBox.shrink();
-      if (session.inBackground.value) return const _VideoMiniBar();
+      if (session.inBackground.value) {
+        // Read here, inside the Obx: the next video of the playlist (it ended in the background) updates the bar.
+        final item = session.current;
+        return item == null ? const SizedBox.shrink() : _VideoMiniBar(item);
+      }
       final track = audio.current;
       if (track == null) return const SizedBox.shrink();
 
@@ -144,7 +149,9 @@ class MiniPlayer extends StatelessWidget {
 /// Video audio playing in the background (background play): tap to return
 /// to the player, play/pause, or close.
 class _VideoMiniBar extends StatelessWidget {
-  const _VideoMiniBar();
+  const _VideoMiniBar(this.item);
+
+  final VideoItem item;
 
   @override
   Widget build(BuildContext context) {
@@ -152,8 +159,6 @@ class _VideoMiniBar extends StatelessWidget {
     final double scale = context.scale;
     final bool dark = context.isDark;
     final Color ink = ColorConstants.textOn(dark);
-    final item = session.current;
-    if (item == null) return const SizedBox.shrink();
 
     return GestureDetector(
       onTap: session.reopen,

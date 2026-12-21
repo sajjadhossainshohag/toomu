@@ -155,6 +155,14 @@ void main() {
       expect(c.songs.map((t) => t.title), ['Tum Hi Ho', 'kesariya', 'Apna Bana Le']);
     });
 
+    test('numbered songs and albums come in order (Track 2 before Track 10)', () async {
+      final (c, _) = await musicTab([
+        for (final n in [10, 2, 1]) song('Track $n', album: 'Volume $n'),
+      ]);
+      expect(c.songs.map((t) => t.title), ['Track 1', 'Track 2', 'Track 10']);
+      expect(c.albums.map((a) => a.title), ['Volume 1', 'Volume 2', 'Volume 10']);
+    });
+
     test('a search narrows every tab, and clearing it brings everything back', () async {
       final (c, _) = await musicTab([
         song('Tum Hi Ho', album: 'Aashiqui 2'),

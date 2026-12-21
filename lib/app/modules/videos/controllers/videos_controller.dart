@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/utils/error_text.dart';
+import '../../../core/utils/natural_order.dart';
 import '../../../data/models/video_item.dart';
 import '../../../data/providers/local_video_provider.dart';
 import '../../../routes/app_pages.dart';
@@ -23,9 +24,13 @@ import '../../../widgets/selection_header.dart';
 enum VideoSort { recent, name, size, duration }
 
 class VideoFolder {
-  const VideoFolder(this.name, this.videos);
+  const VideoFolder(this.name, this.videos, {String? key}) : key = key ?? name;
 
   final String name;
+
+  /// The folder's place on the phone: two folders with one name (the phone's and the SD card's
+  /// DCIM/Camera) stay apart.
+  final String key;
   final List<VideoItem> videos;
 
   int get totalBytes => videos.fold(0, (s, v) => s + v.size);
@@ -33,7 +38,10 @@ class VideoFolder {
 
 /// MX-style video library: folders and all videos from the device.
 class VideosController extends GetxController {
-  final _provider = LocalVideoProvider();
+  @visibleForTesting
+  static LocalVideoProvider Function() newProvider = LocalVideoProvider.new;
+
+  final _provider = newProvider();
 
   static const tabs = <String>['Videos', 'Folders'];
 
@@ -118,8 +126,7 @@ class VideosController extends GetxController {
       case VideoSort.recent:
         all.sort((a, b) => b.dateAdded.compareTo(a.dateAdded));
       case VideoSort.name:
-        final keys = {for (final v in all) v: v.title.toLowerCase()};
-        all.sort((a, b) => keys[a]!.compareTo(keys[b]!));
+        all.sort((a, b) => compareNatural(a.title, b.title));
       case VideoSort.size:
         all.sort((a, b) => b.size.compareTo(a.size));
       case VideoSort.duration:
@@ -132,10 +139,17 @@ class VideosController extends GetxController {
   List<VideoFolder> get folders {
     final map = <String, List<VideoItem>>{};
     for (final v in videos) {
-      map.putIfAbsent(v.folder ?? 'Other', () => []).add(v);
+      map.putIfAbsent(_folderKey(v), () => []).add(v);
     }
-    return map.entries.map((e) => VideoFolder(e.key, e.value)).toList()
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return map.entries.map((e) => VideoFolder(e.value.first.folder ?? 'Other', e.value, key: e.key)).toList()
+      ..sort((a, b) => compareNatural(a.name, b.name));
+  }
+
+  /// MediaStore names only the folder: its path tells two of one name apart.
+  static String _folderKey(VideoItem v) {
+    final path = v.path;
+    final slash = path?.lastIndexOf('/') ?? -1;
+    return slash > 0 ? path!.substring(0, slash) : (v.folder ?? 'Other');
   }
 
   Future<void> pickSort() async {

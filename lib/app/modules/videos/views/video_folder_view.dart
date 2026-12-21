@@ -17,8 +17,9 @@ class VideoFolderView extends GetView<VideosController> {
   @override
   Widget build(BuildContext context) {
     // This route's own argument: Get.arguments belongs to the top route (the player's playlist) when this page rebuilds under it.
-    final name = (ModalRoute.of(context)!.settings.arguments as VideoFolder).name;
-    List<VideoItem> folderVideos() => controller.folders.firstWhereOrNull((f) => f.name == name)?.videos ?? const [];
+    final folder = ModalRoute.of(context)!.settings.arguments as VideoFolder;
+    final name = folder.name;
+    List<VideoItem> folderVideos() => controller.folders.firstWhereOrNull((f) => f.key == folder.key)?.videos ?? const [];
     return Scaffold(
       body: SafeArea(
         bottom: false,
