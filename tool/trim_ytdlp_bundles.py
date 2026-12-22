@@ -13,7 +13,12 @@ This removes:
   2. in every archive, native libraries no remaining program or library
      links to — found by reading each ELF file's DT_NEEDED entries, starting
      from the executables the app runs (libpython.so, libffmpeg.so,
-     libffprobe.so, libaria2c.so) and everything kept in the archive.
+     libffprobe.so, libaria2c.so) and everything kept in the archive, and
+  3. FFmpeg's files no program opens (headers, typelibs, static libraries,
+     webcam helpers), and
+  4. libraries an earlier archive already has, byte for byte, under the same
+     name: every program gets one LD_LIBRARY_PATH over all three archives,
+     so the later copy (nearly all of aria2c's archive) is never loaded.
 Everything else is copied byte for byte with its original zip metadata
 (Unix modes: the library recreates symlinks from them).
 
@@ -42,6 +47,13 @@ PYTHON_DROP_MODULE_PREFIXES = (  # lib-dynload extension modules
     '_test', '_xx', 'xxlimited', 'xxsubtype', '_ctypes_test', '_curses', 'readline', '_sqlite3', '_tkinter',
 )
 DYNLOAD = 'usr/lib/python3.12/lib-dynload/'
+
+# FFmpeg: not libraries, or plugins for webcams (video4linux) only.
+FFMPEG_DROP_DIRS = (
+    'usr/include/', 'usr/lib/pkgconfig/', 'usr/lib/girepository-1.0/', 'usr/lib/glib-2.0/', 'usr/lib/libv4l/',
+)
+FFMPEG_DROP_ENDINGS = ('.a', '.la')
+
 
 def elf_needed(data):
     """DT_NEEDED sonames of an ELF file (bytes); None if not ELF."""
@@ -99,6 +111,24 @@ def resolve(links, f):
     return f
 
 
+def later_copies(present, files, links, drop, real, on_search_path):
+    """Libraries (and links to them) an earlier archive has with the same name and bytes."""
+    first = {}  # name -> bytes, as the linker finds it: the first archive's
+    copies = set()
+    for a in present:
+        mine = [(b, f) for (b, f) in files if b == a and (b, f) not in drop and on_search_path(f)]
+        same = {k for k in mine if real(k) in files and first.get(posixpath.basename(k[1])) == files[real(k)]}
+        for k in list(same):
+            # A file another name here still needs stays, whatever its own name.
+            if k[1] not in links[a] and any(real(o) == k and o not in same for o in mine):
+                same.discard(k)
+        copies |= same
+        for k in mine:
+            if real(k) in files:
+                first.setdefault(posixpath.basename(k[1]), files[real(k)])
+    return copies
+
+
 def trim_dir(lib_dir):
     """Trims the archives in one lib/<abi> dir together. Returns lines."""
     present = [a for a in ARCHIVES if os.path.exists(os.path.join(lib_dir, a))]
@@ -125,6 +155,10 @@ def trim_dir(lib_dir):
             if a == 'libpython.zip.so' and (f.startswith(PYTHON_DROP_DIRS) or f.endswith('.a') or (
                     f.startswith(DYNLOAD) and module.startswith(PYTHON_DROP_MODULE_PREFIXES))):
                 drop.add((a, f))
+
+    for (a, f) in files:
+        if a == 'libffmpeg.zip.so' and (f.startswith(FFMPEG_DROP_DIRS) or f.endswith(FFMPEG_DROP_ENDINGS)):
+            drop.add((a, f))
 
     def on_search_path(f):  # directly in usr/lib: found by name via LD_LIBRARY_PATH
         return posixpath.dirname(f) == 'usr/lib'
@@ -165,6 +199,7 @@ def trim_dir(lib_dir):
         for f in links[a]:
             if real((a, f)) in drop:
                 drop.add((a, f))
+    drop |= later_copies(present, files, links, drop, real, on_search_path)
 
     lines = []
     for a in present:
