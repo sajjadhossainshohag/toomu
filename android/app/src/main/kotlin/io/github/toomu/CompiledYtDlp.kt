@@ -54,8 +54,9 @@ class CompiledYtDlp(private val dir: File, private val source: File, private val
         /** The error text of a run that failed because Python couldn't load yt-dlp itself, not at a site. */
         fun failedToLoad(err: String): Boolean =
             "can't find '__main__' module" in err || "can't open file" in err ||
+                "source code cannot contain null bytes" in err || // a damaged zip, read as Python source
                 ("Traceback (most recent call last)" in err &&
-                    listOf("ModuleNotFoundError", "ImportError", "zipimport", "bad marshal data", "bad magic number", "EOFError")
+                    listOf("ModuleNotFoundError", "ImportError", "zipimport", "bad marshal data", "bad magic number", "EOFError", "zlib.error")
                         .any { it in err })
     }
 }

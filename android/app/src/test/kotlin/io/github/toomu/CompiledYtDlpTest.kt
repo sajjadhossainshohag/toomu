@@ -73,6 +73,9 @@ class CompiledYtDlpTest {
         val load = "Traceback (most recent call last):\n  File \"<frozen runpy>\"\nModuleNotFoundError: No module named 'yt_dlp'"
         assertTrue(CompiledYtDlp.failedToLoad(load))
         assertTrue(CompiledYtDlp.failedToLoad("libpython.so: can't find '__main__' module in '/x/yt-dlp.zip'"))
+        // Damaged on the phone's storage: what Android's Python prints, with no traceback.
+        assertTrue(CompiledYtDlp.failedToLoad("  File \"/x/yt-dlp.zip\", line 1\n    PK\nSyntaxError: source code cannot contain null bytes"))
+        assertTrue(CompiledYtDlp.failedToLoad("Traceback (most recent call last):\nzlib.error: Error -3 while decompressing data"))
         assertFalse(CompiledYtDlp.failedToLoad("ERROR: [youtube] abc: Video unavailable"))
         assertFalse(CompiledYtDlp.failedToLoad("ERROR: unable to download video data: HTTP Error 403: Forbidden"))
         assertFalse(CompiledYtDlp.failedToLoad(""))
