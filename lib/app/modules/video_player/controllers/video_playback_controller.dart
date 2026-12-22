@@ -672,8 +672,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     player.seek(Duration.zero);
   }
 
-  // Each save rewrites the whole storage file, so a paused video isn't
-  // saved again and again.
+  // A paused video isn't saved again and again; every few seconds of playing only its own entry is written.
   void _savePosition({bool onlyIfMoved = false}) {
     if (_session.private || items.isEmpty || duration.value == Duration.zero) return;
     final key = current.resumeKey;
@@ -681,7 +680,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     if (onlyIfMoved && key == _savedKey && at == _savedAt) return;
     _savedKey = key;
     _savedAt = at;
-    _resume.save(key, at, duration.value);
+    onlyIfMoved ? _resume.tick(key, at, duration.value) : _resume.save(key, at, duration.value);
   }
 
   // -------------------------------------------------------------- controls

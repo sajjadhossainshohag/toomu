@@ -70,10 +70,13 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
 
   SettingsService get _settings => SettingsService.to;
   StorageService get _storage => StorageService.to;
+
+  /// Its own file: written every minute while streaming, where the settings file holds the history and the feed.
+  StorageService get _meterStorage => StorageService.dataMeter;
   VideoSessionService? get _session => Get.isRegistered<VideoSessionService>() ? VideoSessionService.to : null;
 
   DataSaverService init() {
-    _meter = DataMeter.fromJson(_storage.read<Map<dynamic, dynamic>>(AppConstants.kDataMeter));
+    _meter = DataMeter.fromJson(_meterStorage.read<Map<dynamic, dynamic>>(AppConstants.kDataMeter));
     final cached = _storage.read<Map<dynamic, dynamic>>(AppConstants.kHardwareDecoders);
     final build = DeviceProfile.systemBuild;
     final known = cached != null && build.isNotEmpty && cached['build'] == build;
@@ -388,7 +391,7 @@ class DataSaverService extends GetxService with WidgetsBindingObserver {
     if (!_dirty) return;
     _dirty = false;
     _savedAt = clock();
-    _storage.write(AppConstants.kDataMeter, _meter.toJson());
+    _meterStorage.write(AppConstants.kDataMeter, _meter.toJson());
   }
 
   String? _lastKey;

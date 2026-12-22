@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:get_storage/get_storage.dart';
 import 'package:toomu/app/data/models/video_meta.dart';
 import 'package:toomu/app/data/models/yt_info.dart';
 import 'package:toomu/app/data/models/youtube_stream.dart';
@@ -294,6 +295,42 @@ void main() {
         await resume.save('/Movies/Film.mp4', twenty - const Duration(seconds: 5), twenty);
       });
       expect(resume.positionOf('/Movies/Film.mp4'), isNull);
+    });
+
+    testWidgets('while a video plays only its own small entry is written, and it counts everywhere', (tester) async {
+      late GetStorage list, now;
+      await tester.runAsync(() async {
+        list = await tempBox('vy_list_${n++}', dir);
+        now = await tempBox('vy_now_${n++}', dir);
+        Get.put(StorageService(list), tag: StorageService.positionsBox);
+        Get.put(StorageService(now), tag: StorageService.positionNowBox);
+      });
+      addTearDown(Get.reset);
+      resume = VideoResumeRepository.instance;
+      Map<dynamic, dynamic>? stored() => list.read<Map>(VideoResumeRepository.storageKey);
+      await tester.runAsync(() async {
+        await resume.save('a', const Duration(minutes: 1), twenty);
+        await resume.tick('b', const Duration(minutes: 2), twenty);
+        await resume.tick('b', const Duration(minutes: 3), twenty);
+      });
+      expect(stored(), {'a': 60000}, reason: 'the list is not written every few seconds');
+      // The app is killed here: the next start reads both files.
+      expect(resume.positionOf('b'), const Duration(minutes: 3));
+      expect(resume.progressOf('b', twenty), closeTo(0.15, 0.001));
+
+      await tester.runAsync(() => resume.tick('c', const Duration(minutes: 4), twenty));
+      expect(stored(), {'a': 60000, 'b': 180000}, reason: 'the video before goes into the list');
+      await tester.runAsync(() => resume.tick('a', twenty, twenty));
+      expect(resume.positionOf('a'), isNull, reason: 'watched to the end');
+      expect(resume.positionOf('c'), const Duration(minutes: 4));
+
+      await tester.runAsync(() async {
+        await resume.tick('c', const Duration(minutes: 5), twenty);
+        await resume.forget(['c']); // deleted, or moved to the private folder
+      });
+      expect(resume.positionOf('c'), isNull);
+      expect('${now.read<Map>('now')}${stored()}', isNot(contains('c')), reason: 'its name stays nowhere');
+      expect(resume.positionOf('b'), const Duration(minutes: 3));
     });
 
     testWidgets('only peeked (8 s): not remembered', (tester) async {

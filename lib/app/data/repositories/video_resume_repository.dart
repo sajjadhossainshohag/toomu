@@ -17,14 +17,34 @@ class VideoResumeRepository {
   /// Positions closer than this to either end aren't worth resuming.
   static const margin = Duration(seconds: 10);
 
+  static const _nowKey = 'now';
+
   StorageService get _storage => StorageService.positions;
 
-  Map<String, int> _all() =>
-      Map<String, int>.from((_storage.read<Map>(storageKey) ?? const {}).cast<String, int>());
+  /// The newest position, in a file of its own: writing the whole list (and its backup) every 5 s of a video
+  /// came to ~39 MB an hour with 300 videos. It is always newer than the list's entry for the same video.
+  /// `ms` null: nothing to resume (barely started, or watched to the end).
+  StorageService get _now => StorageService.positionNow;
+
+  Map<String, int> _all() {
+    final all = Map<String, int>.from((_storage.read<Map>(storageKey) ?? const {}).cast<String, int>());
+    final now = _now.read<Map>(_nowKey);
+    if (now != null) _put(all, now['key'] as String, now['ms'] as int?);
+    return all;
+  }
+
+  static void _put(Map<String, int> all, String key, int? ms) {
+    all.remove(key); // to the end: the most recently watched
+    if (ms != null) all[key] = ms;
+    while (all.length > _max) {
+      all.remove(all.keys.first);
+    }
+  }
 
   // Called for every video tile while scrolling: no copy of the whole map.
   Duration? positionOf(String key) {
-    final ms = _storage.read<Map>(storageKey)?[key];
+    final now = _now.read<Map>(_nowKey);
+    final ms = now?['key'] == key ? now!['ms'] : _storage.read<Map>(storageKey)?[key];
     return ms is int ? Duration(milliseconds: ms) : null;
   }
 
@@ -38,22 +58,38 @@ class VideoResumeRepository {
   /// The files are gone (deleted, or moved to the private folder, whose
   /// names must not stay in this backed-up list).
   Future<void> forget(Iterable<String> keys) async {
+    final gone = keys.toSet();
     final all = _all();
     final before = all.length;
-    keys.forEach(all.remove);
-    if (all.length == before) return;
+    final playing = gone.contains(_now.read<Map>(_nowKey)?['key']);
+    gone.forEach(all.remove);
+    if (all.length == before && !playing) return;
+    if (playing) await _now.remove(_nowKey);
     await _storage.write(storageKey, all);
     changed.value++;
   }
 
+  /// Every few seconds while a video plays: only its own entry is written; [save] puts it in the list.
+  Future<void> tick(String key, Duration position, Duration duration) async {
+    final before = _now.read<Map>(_nowKey)?['key'];
+    if (before != null && before != key) await _storage.write(storageKey, _all());
+    await _writeNow(key, _resumeAt(position, duration));
+    changed.value++;
+  }
+
   Future<void> save(String key, Duration position, Duration duration) async {
-    final all = _all()..remove(key);
-    final done = duration > Duration.zero && position >= duration - margin;
-    if (!done && position > margin) all[key] = position.inMilliseconds;
-    while (all.length > _max) {
-      all.remove(all.keys.first);
-    }
+    final all = _all();
+    final ms = _resumeAt(position, duration);
+    _put(all, key, ms);
+    await _writeNow(key, ms);
     await _storage.write(storageKey, all);
     changed.value++;
+  }
+
+  Future<void> _writeNow(String key, int? ms) => _now.write(_nowKey, {'key': key, 'ms': ms});
+
+  static int? _resumeAt(Duration position, Duration duration) {
+    final done = duration > Duration.zero && position >= duration - margin;
+    return !done && position > margin ? position.inMilliseconds : null;
   }
 }

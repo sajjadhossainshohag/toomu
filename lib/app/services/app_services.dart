@@ -31,10 +31,13 @@ abstract class AppServices {
     for (final (box, key) in [
       (StorageService.logsBox, DiagnosticsService.key),
       (StorageService.positionsBox, VideoResumeRepository.storageKey),
+      (StorageService.dataMeterBox, AppConstants.kDataMeter),
     ]) {
       Get.put(storage.split(GetStorage(box), key), tag: box, permanent: true);
     }
-    Get.put(StorageService(GetStorage(StorageService.queueBox)), tag: StorageService.queueBox, permanent: true);
+    for (final box in [StorageService.positionNowBox, StorageService.queueBox]) {
+      Get.put(StorageService(GetStorage(box)), tag: box, permanent: true);
+    }
     Get.put(StorageService(GetStorage(StorageService.browserBox)), tag: StorageService.browserBox, permanent: true);
     Get.put(DiagnosticsService().init(), permanent: true); // before anything logs
     Get.put(SettingsService().init(), permanent: true);

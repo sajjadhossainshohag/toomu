@@ -65,6 +65,7 @@ void main() {
     if (cachedDecoders != null) await box.write(AppConstants.kHardwareDecoders, cachedDecoders);
     Get.put(StorageService(box));
     Get.put(StorageService(await tempBox('saver_${n++}', dir)), tag: StorageService.positionsBox);
+    Get.put(StorageService(await tempBox('saver_${n++}', dir)), tag: StorageService.dataMeterBox);
     Get.put(SettingsService().init());
     asked = [];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
@@ -360,7 +361,7 @@ void main() {
     expect(month.byKind[NetworkKind.wifi], 500, reason: 'what came from YouTube, passed on or not');
     expect(saver.meter.videos.single.title, 'Clip');
     saver.saveMeter();
-    final stored = DataMeter.fromJson(StorageService.to.read<Map<dynamic, dynamic>>(AppConstants.kDataMeter));
+    final stored = DataMeter.fromJson(StorageService.dataMeter.read<Map<dynamic, dynamic>>(AppConstants.kDataMeter));
     expect(stored.month(DateTime.now()).used, 1500);
   });
 
