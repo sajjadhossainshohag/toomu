@@ -17,13 +17,15 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Flutter bridge to youtubedl-android (yt-dlp + Python + QuickJS + FFmpeg).
  *
  * Methods (channel "toomu/ytdlp"):
  *  - init()                       -> yt-dlp version
- *  - update(channel)              -> "DONE" | "ALREADY_UP_TO_DATE"
+ *  - update(channel)              -> "DONE" | "WAITING" (starts once the runs under way end) |
+ *                                    "ALREADY_UP_TO_DATE"
  *  - version()                    -> yt-dlp version
  *  - needsUpdate()                -> true if running the bundled yt-dlp
  *  - run(id, args: List<String>)  -> {exitCode, out, err}; progress lines are
@@ -39,6 +41,12 @@ class YtDlpBridge(private val context: Context, messenger: BinaryMessenger) {
     private var progressSink: EventChannel.EventSink? = null
 
     @Volatile private var initialized = false
+    private val background = Executors.newSingleThreadScheduledExecutor()
+
+    private companion object {
+        /** One for the app's life: a run can outlast the screen (and bridge) that started it. */
+        val gate = RunGate()
+    }
 
     init {
         MethodChannel(messenger, "toomu/ytdlp").setMethodCallHandler { call, result ->
@@ -110,8 +118,12 @@ class YtDlpBridge(private val context: Context, messenger: BinaryMessenger) {
         null
     }
 
-    @Synchronized
     private fun ensureInit() {
+        if (!initialized) init()
+    }
+
+    @Synchronized
+    private fun init() {
         if (initialized) return
         repairBinary()
         val packages = UnpackedPackages(File(File(context.noBackupFilesDir, YoutubeDL.baseName), "packages"))
@@ -129,7 +141,86 @@ class YtDlpBridge(private val context: Context, messenger: BinaryMessenger) {
         // The library doesn't flush what it unzips; a restart right after
         // would cut those files short again.
         if (packages.snapshot() != before) flushToDisk()
+        // An update the app was closed before it could start.
+        try {
+            installWhenIdle()
+        } catch (e: Exception) {
+            Log.w("YtDlpBridge", "waiting update dropped", e)
+        }
+        compiled().clean()
+        useCompiled()
+        // After the start-up rush, and after the first launch's update (which has it made again).
+        compileSoon(60)
         initialized = true
+    }
+
+    // ----------------------------------------------------------- compiled copy
+
+    private val python get() = File(context.applicationInfo.nativeLibraryDir, "libpython.so")
+
+    private fun compiled() = CompiledYtDlp(
+        File(File(context.noBackupFilesDir, YoutubeDL.baseName), "compiled"),
+        files().binary,
+        File(context.applicationInfo.nativeLibraryDir, "libpython.zip.so"),
+    )
+
+    /** Points the library at the compiled copy when there is a fitting one, else at yt-dlp itself. */
+    @Synchronized
+    private fun useCompiled(): Boolean {
+        val copy = compiled()
+        val use = copy.usable
+        return try {
+            val field = YoutubeDL::class.java.getDeclaredField("ytdlpPath")
+            field.isAccessible = true
+            field.set(null, if (use) copy.file else files().binary)
+            use
+        } catch (e: Exception) {
+            Log.w("YtDlpBridge", "compiled yt-dlp not used", e)
+            false
+        }
+    }
+
+    private fun compileSoon(seconds: Long) {
+        try {
+            background.schedule({
+                try {
+                    compile()
+                } catch (e: Exception) {
+                    Log.w("YtDlpBridge", "yt-dlp not compiled", e)
+                }
+            }, seconds, TimeUnit.SECONDS)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // The app is closing.
+        }
+    }
+
+    private fun compile() {
+        val copy = compiled()
+        if (!copy.wanted) return
+        val started = System.currentTimeMillis()
+        val script = File(context.noBackupFilesDir, "${YoutubeDL.baseName}/compile_ytdlp.py")
+        context.resources.openRawResource(R.raw.compile_ytdlp).use { from -> script.outputStream().use { from.copyTo(it) } }
+        val made = copy.build { part ->
+            runPython(script.absolutePath, files().binary.absolutePath, part.absolutePath) != null &&
+                !runPython(part.absolutePath, "--version").isNullOrBlank()
+        }
+        if (made) useCompiled()
+        Log.i("YtDlpBridge", "yt-dlp compiled: $made, ${System.currentTimeMillis() - started} ms")
+    }
+
+    /** What a program run by the app's Python prints, null if it fails. Same environment as the library's runs. */
+    private fun runPython(vararg args: String): String? {
+        val packages = File(context.noBackupFilesDir, "${YoutubeDL.baseName}/packages").absolutePath
+        val process = ProcessBuilder(listOf(python.absolutePath) + args).redirectErrorStream(true).apply {
+            environment()["LD_LIBRARY_PATH"] = "$packages/python/usr/lib:$packages/ffmpeg/usr/lib:$packages/aria2c/usr/lib"
+            environment()["PYTHONHOME"] = "$packages/python/usr"
+            environment()["HOME"] = "$packages/python/usr"
+            environment()["TMPDIR"] = context.cacheDir.absolutePath
+        }.start()
+        val out = process.inputStream.bufferedReader().readText()
+        val exit = process.waitFor()
+        if (exit != 0) Log.w("YtDlpBridge", "python exited with $exit: ${out.takeLast(500)}")
+        return if (exit == 0) out else null
     }
 
     private fun flushToDisk() {
@@ -146,6 +237,21 @@ class YtDlpBridge(private val context: Context, messenger: BinaryMessenger) {
      */
     private fun run(id: String, args: List<String>): Map<String, Any?> {
         ensureInit()
+        return gate.run {
+            val withCompiled = compiled().usable
+            val result = execute(id, args)
+            if (withCompiled && result["exitCode"] != 0 && CompiledYtDlp.failedToLoad(result["err"] as String)) {
+                Log.w("YtDlpBridge", "the compiled yt-dlp doesn't load; back to the original")
+                compiled().refuse()
+                useCompiled()
+                execute(id, args)
+            } else {
+                result
+            }
+        }
+    }
+
+    private fun execute(id: String, args: List<String>): Map<String, Any?> {
         // Empty URL = no URL (e.g. with --load-info-json).
         val url = args.last()
         val request = if (url.isEmpty()) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(url)
@@ -237,12 +343,17 @@ class YtDlpBridge(private val context: Context, messenger: BinaryMessenger) {
         }
     }
 
-    @Synchronized
-    private fun update(nightly: Boolean): String {
+    private val updating = Any()
+
+    /** Only the last step, replacing yt-dlp, holds up runs; the download doesn't. */
+    private fun update(nightly: Boolean): String = synchronized(updating) { fetchUpdate(nightly) }
+
+    private fun fetchUpdate(nightly: Boolean): String {
         val tag = latestTag(nightly)
         if (tag == prefs.getString("tag", null) && File(binaryDir(), YoutubeDL.ytdlpBin).exists()) {
             return "ALREADY_UP_TO_DATE"
         }
+        if (tag == prefs.getString("stagedTag", null) && YtDlpBinaryFiles.isWhole(files().staged)) return installWhenIdle()
 
         // Download to cache first; never touch the working binary until verified.
         val tmp = File.createTempFile("yt-dlp", null, context.cacheDir)
@@ -259,11 +370,41 @@ class YtDlpBridge(private val context: Context, messenger: BinaryMessenger) {
             if (!YtDlpBinaryFiles.isWhole(tmp)) throw IOException("Downloaded file too small (${tmp.length()} bytes)")
 
             binaryDir().mkdirs()
-            val files = files()
+            files().durableCopy(tmp, files().staged)
+            prefs.edit().putString("stagedTag", tag).commit()
+            return installWhenIdle()
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun installWhenIdle(): String {
+        var failure: Exception? = null
+        val now = gate.whenIdle {
+            try {
+                installStaged()
+            } catch (e: Exception) {
+                Log.w("YtDlpBridge", "update not installed", e)
+                failure = e
+            }
+        }
+        failure?.let { if (now) throw it }
+        return if (now) "DONE" else "WAITING"
+    }
+
+    /** Puts the downloaded yt-dlp in place, if one waits. Only while no yt-dlp runs. */
+    private fun installStaged() {
+        val files = files()
+        val staged = files.staged
+        if (!staged.exists()) return
+        val tag = prefs.getString("stagedTag", null)
+        try {
+            if (tag == null || !YtDlpBinaryFiles.isWhole(staged)) return
             val target = files.binary
             val backup = files.backup
             if (target.exists()) files.durableCopy(target, backup)
-            files.durableCopy(tmp, target)
+            files.durableCopy(staged, target)
+            useCompiled() // the new file has no compiled copy yet: the original runs
 
             // Verify the new binary actually runs; otherwise roll back.
             val version = runVersion()
@@ -273,10 +414,12 @@ class YtDlpBridge(private val context: Context, messenger: BinaryMessenger) {
             }
             backup.delete()
             prefs.edit().putString("tag", tag).putString("version", version).apply()
-            return "DONE"
         } finally {
-            tmp.delete()
+            staged.delete()
+            prefs.edit().remove("stagedTag").apply()
+            useCompiled()
         }
+        compileSoon(10)
     }
 
     /** See [YtDlpBinaryFiles.repair]. */
@@ -290,5 +433,8 @@ class YtDlpBridge(private val context: Context, messenger: BinaryMessenger) {
 
     private fun binaryDir() = File(File(context.noBackupFilesDir, YoutubeDL.baseName), YoutubeDL.ytdlpDirName)
 
-    fun dispose() = io.shutdown()
+    fun dispose() {
+        io.shutdown()
+        background.shutdownNow()
+    }
 }

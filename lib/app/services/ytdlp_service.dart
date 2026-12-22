@@ -7,6 +7,8 @@ import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/utils/error_text.dart';
+import '../core/utils/host_os.dart';
+import '../core/utils/info_cache.dart';
 import '../core/utils/json_off_thread.dart';
 import '../core/values/app_constants.dart';
 import '../data/models/yt_collection.dart';
@@ -41,8 +43,9 @@ class YtDlpService extends GetxService {
 
   static const _updateEvery = Duration(hours: 24);
 
-  /// Startup update; runs wait for it so they use the fresh yt-dlp and
-  /// never race with the binary being replaced.
+  /// Startup update that runs wait for: with the bundled yt-dlp (months old: YouTube may refuse it), and on
+  /// Windows, where yt-dlp.exe is replaced in place. An Android phone's daily update of a recent yt-dlp holds
+  /// nothing up: YtDlpBridge.kt swaps the new one in between runs.
   Future<void>? _updateInFlight;
 
   Future<void> _waitForUpdate() async {
@@ -86,6 +89,7 @@ class YtDlpService extends GetxService {
       now: DateTime.now(),
       bundled: bundled,
     );
+    if (!bundled && HostOs.isAndroid) _updateInFlight = null;
     if (due) await update();
     _updateInFlight = null;
   }
@@ -112,6 +116,7 @@ class YtDlpService extends GetxService {
       );
       version.value = await YtDlpBridge.version();
       debugPrint('[yt-dlp] update: $status → ${version.value}');
+      if (status == 'WAITING') return 'Update downloaded; it starts when the running downloads end';
       return status == 'DONE'
           ? 'Updated to ${version.value}'
           : 'Already up to date (${version.value})';
@@ -153,19 +158,16 @@ class YtDlpService extends GetxService {
 
   /// Recent info results; stream URLs inside stay valid for hours, so a
   /// reopened sheet / "Play audio" is instant.
-  final Map<String, ({DateTime at, YtInfo info, String json})> _infoCache = {};
+  final _infoCache = InfoCache();
   final Map<String, Future<YtInfo>> _infoInFlight = {};
   final Map<String, String> _infoRunIds = {};
   final Set<String> _infoCanceled = {};
-  static const _infoTtl = Duration(minutes: 30);
 
   /// Title, formats etc. of one video. Concurrent calls for the same URL
   /// share one yt-dlp run.
   Future<YtInfo> info(String url) {
     final cached = _infoCache[url];
-    if (cached != null && DateTime.now().difference(cached.at) < _infoTtl) {
-      return Future.value(cached.info);
-    }
+    if (cached != null) return Future.value(cached.info);
     // Block body on purpose: `=> _infoInFlight.remove(url)` would return the
     // removed future (this very one) and whenComplete would wait for it —
     // the lookup would never complete for anyone awaiting it.
@@ -185,21 +187,14 @@ class YtDlpService extends GetxService {
   }
 
   /// The cached result only (null if none yet).
-  YtInfo? cachedInfo(String url) {
-    final cached = _infoCache[url];
-    return cached != null && DateTime.now().difference(cached.at) < _infoTtl
-        ? cached.info
-        : null;
-  }
+  YtInfo? cachedInfo(String url) => _infoCache[url]?.info;
+
+  /// Android is short of memory.
+  void trimMemory() => _infoCache.trim();
 
   /// yt-dlp's raw info JSON for [url] if a lookup already finished (no
   /// waiting).
-  String? savedInfoJson(String url) {
-    final c = _infoCache[url];
-    return c != null && DateTime.now().difference(c.at) < _infoTtl
-        ? c.json
-        : null;
-  }
+  String? savedInfoJson(String url) => _infoCache[url]?.json;
 
   /// yt-dlp's raw info JSON for [url], so a download can skip extraction
   /// (`--load-info-json`). Waits for an extraction already in progress (the
@@ -320,8 +315,7 @@ class YtDlpService extends GetxService {
     // Several MB of JSON for long videos: decoded off the UI thread.
     final info = YtInfo.fromJson(await decodeInfoJson(out));
     debugPrint('[yt-dlp] info in ${sw.elapsedMilliseconds} ms');
-    _infoCache[url] = (at: DateTime.now(), info: info, json: r.out);
-    if (_infoCache.length > 50) _infoCache.remove(_infoCache.keys.first);
+    _infoCache.put(url, info, out);
     return info;
   }
 

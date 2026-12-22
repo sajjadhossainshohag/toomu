@@ -85,6 +85,7 @@ class HomeController extends GetxController with WidgetsBindingObserver {
     PaintingBinding.instance.imageCache.clear();
     ArtworkCache.clear();
     VideoThumbCache.clear();
+    if (Get.isRegistered<YtDlpService>()) YtDlpService.to.trimMemory();
     if (Get.isRegistered<YoutubeController>()) Get.find<YoutubeController>().trimFeedCache();
     if (Get.isRegistered<BrowserSession>()) BrowserSession.to.dropBackgroundPages();
   }

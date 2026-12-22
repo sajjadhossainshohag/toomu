@@ -18,6 +18,9 @@ class YtDlpBinaryFiles(private val dir: File, private val name: String) {
     val binary get() = File(dir, name)
     val backup get() = File(dir, "$name.bak")
 
+    /** A newer yt-dlp, downloaded and waiting for a moment when none runs (see [RunGate]). */
+    val staged get() = File(dir, "$name.new")
+
     /**
      * Copies [from] over [to] so a crash or power loss leaves either the old
      * file or the whole new one: written beside it, flushed to disk, then
@@ -49,6 +52,7 @@ class YtDlpBinaryFiles(private val dir: File, private val name: String) {
     fun repair(): Boolean {
         File(dir, "$name.part").delete()
         File(dir, "${backup.name}.part").delete()
+        File(dir, "${staged.name}.part").delete()
         val target = binary
         if (!target.exists() || isWhole(target)) return false
         if (isWhole(backup)) durableCopy(backup, target) else target.delete()
