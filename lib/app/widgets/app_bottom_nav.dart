@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/theme/color_constants.dart';
 import '../core/theme/design_metrics.dart';
+import '../core/utils/device_profile.dart';
 
 class AppNavItem {
   const AppNavItem({required this.label, required this.icon, required this.activeIcon, this.color});
@@ -58,12 +59,13 @@ class AppBottomNav extends StatelessWidget {
           borderRadius: BorderRadius.circular(height / 2),
           // See-through like Instagram's: the page shows blurred under the bar.
           child: BackdropFilter(
+            enabled: !DeviceProfile.lowEnd, // blurred again on every scrolled frame: too much for weak GPUs
             filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
             child: Container(
               height: height,
               padding: EdgeInsets.all(6 * scale),
               decoration: BoxDecoration(
-                color: (dark ? const Color(0xFF1E1E22) : ColorConstants.white).withValues(alpha: dark ? 0.72 : 0.8),
+                color: (dark ? const Color(0xFF1E1E22) : ColorConstants.white).withValues(alpha: DeviceProfile.lowEnd ? 0.96 : (dark ? 0.72 : 0.8)),
                 borderRadius: BorderRadius.circular(height / 2),
                 border: Border.all(color: ink.withValues(alpha: dark ? 0.1 : 0.08)),
               ),

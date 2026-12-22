@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -257,10 +258,31 @@ class DownloadProgressService : Service() {
             return if (s.items.size == 1) card(context, s.items[0], grouped = false) else summary(context, s)
         }
 
+        /**
+         * Keeps the processor on while something downloads: with the screen off Android otherwise puts it to sleep
+         * between network packets, foreground service or not. Renewed by every snapshot (a few seconds apart),
+         * let go when the service ends, and by itself if the snapshots stop coming.
+         */
+        private var awake: PowerManager.WakeLock? = null
+        private const val AWAKE_MS = 2 * 60_000L
+
+        private fun stayAwake(context: Context) {
+            val lock = awake ?: context.applicationContext.getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "toomu:downloads")
+                .apply { setReferenceCounted(false) }
+                .also { awake = it }
+            lock.acquire(AWAKE_MS)
+        }
+
+        private fun letSleep() {
+            awake?.let { if (it.isHeld) it.release() }
+        }
+
         /** Redraws everything from [snapshot] (service already running). */
         fun render(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
             val s = snapshot ?: return
+            stayAwake(context)
             manager.notify(NOTIFICATION_ID, buildForeground(context))
             val wanted = if (s.items.size > 1) s.items.associateBy { cardId(it.id) } else emptyMap()
             synchronized(posted) {
@@ -326,6 +348,7 @@ class DownloadProgressService : Service() {
 
     override fun onDestroy() {
         running = false
+        letSleep()
         clearCards(this)
         super.onDestroy()
     }

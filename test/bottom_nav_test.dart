@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:toomu/app/core/theme/app_theme.dart';
 import 'package:toomu/app/core/theme/design_metrics.dart';
+import 'package:toomu/app/core/utils/device_profile.dart';
 import 'package:toomu/app/widgets/app_bottom_nav.dart';
 
 const _items = [
@@ -33,6 +34,18 @@ void main() {
       }
     });
   }
+
+  testWidgets('low-end phones: a solid bar, no blur of the page behind it', (tester) async {
+    addTearDown(() => DeviceProfile.lowEnd = false);
+    for (final low in [true, false]) {
+      DeviceProfile.lowEnd = low;
+      await tester.pumpWidget(MaterialApp(
+        key: ValueKey(low),
+        home: Scaffold(bottomNavigationBar: AppBottomNav(items: _items, index: 0, onTap: (_) {})),
+      ));
+      expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled, !low);
+    }
+  });
 
   testWidgets('like Instagram: icons only on a round floating bar, the picked one on a soft pill', (tester) async {
     tester.view.physicalSize = const Size(393, 800);

@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
@@ -92,48 +93,66 @@ class FloatingBubble(private val context: Context) {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+
+    /** Asks Android which app is in front, a call to another process that can take a while on a busy phone. */
+    private var worker: HandlerThread? = null
+    @Volatile private var asker: Handler? = null
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var bubble: ImageView? = null
     private lateinit var params: WindowManager.LayoutParams
-    private var foregroundApp: String? = null
-    private var lastQuery = 0L
+    @Volatile private var foregroundApp: String? = null
+    @Volatile private var lastQuery = 0L
 
     private val poll = object : Runnable {
         override fun run() {
             updateForegroundApp()
+            handler.post(refresh)
+            asker?.postDelayed(this, POLL_MS)
+        }
+    }
+
+    private val refresh = object : Runnable {
+        override fun run() {
             // Over YouTube, only while a video is open (its watch page or
             // mini player) — known with Notification access; without it,
             // on every YouTube screen.
             val show = foregroundApp in BubbleService.TARGETS &&
                 MediaNotificationListener.hasVideoOpen(context, BubbleService.TARGETS) != false
             bubble?.visibility = if (show) View.VISIBLE else View.GONE
-            handler.postDelayed(this, POLL_MS)
         }
     }
 
     /** No polling while the screen is off (nothing to show it over). */
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            handler.removeCallbacks(poll)
-            if (intent.action == Intent.ACTION_SCREEN_ON) {
-                lastQuery = System.currentTimeMillis() - 60_000
-                handler.post(poll)
-            }
+            asker?.removeCallbacks(poll)
+            if (intent.action == Intent.ACTION_SCREEN_ON) startPolling()
         }
     }
 
     fun show() {
         addBubble()
-        lastQuery = System.currentTimeMillis() - 60_000
-        handler.post(poll)
+        val thread = HandlerThread("toomu-bubble").also { it.start() }
+        worker = thread
+        asker = Handler(thread.looper)
+        startPolling()
         context.registerReceiver(screen, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
         })
     }
 
+    private fun startPolling() {
+        lastQuery = System.currentTimeMillis() - 60_000
+        asker?.post(poll)
+    }
+
     fun hide() {
-        handler.removeCallbacks(poll)
+        asker?.removeCallbacks(poll)
+        worker?.quit()
+        asker = null
+        worker = null
+        handler.removeCallbacks(refresh)
         runCatching { context.unregisterReceiver(screen) }
         bubble?.let { runCatching { windowManager.removeView(it) } }
         bubble = null
