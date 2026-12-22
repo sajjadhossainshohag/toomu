@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:meta/meta.dart';
 
 import '../../youtube_explode_dart.dart';
+import '../extensions/off_thread.dart';
 import '../reverse_engineering/pages/watch_page.dart';
 import '../reverse_engineering/player/player_response.dart';
 
@@ -58,7 +59,7 @@ class VideoController {
         ...client.headers,
       },
     );
-    return PlayerResponse.parse(content);
+    return PlayerResponse(await decodeOffThread(content)); // Toomu: off the UI thread
   }
 
   String? _visitorData;

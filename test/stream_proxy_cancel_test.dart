@@ -172,7 +172,7 @@ void main() {
     expect(counted, {'abc': 100000});
 
     final json = '{"id": "dl", "formats": [{"protocol": "https", "url": "${yt.url}&x=1"}]}';
-    final routed = proxy.routeInfoJson(json);
+    final routed = await proxy.routeInfoJson(json);
     final local = RegExp(r'http://127\.0\.0\.1:\d+/yt/[^"]+').firstMatch(routed)![0]!;
     expect(await read(local), 100000);
     expect(counted, {'abc': 100000}, reason: 'a download is not playback');
@@ -192,7 +192,7 @@ void main() {
 
     expect(await read(proxy.wrap(yt.url, videoId: 'abc')), 100000);
     // The same file, now downloaded (yt-dlp's info JSON for it routed through the proxy).
-    final routed = proxy.routeInfoJson('{"id": "abc", "formats": [{"protocol": "https", "url": "${yt.url}"}]}');
+    final routed = await proxy.routeInfoJson('{"id": "abc", "formats": [{"protocol": "https", "url": "${yt.url}"}]}');
     final local = RegExp(r'http://127\.0\.0\.1:\d+/yt/[^"]+').firstMatch(routed)![0]!;
     expect(await read(local), 100000);
     expect(counted, {'abc': 100000}, reason: 'only what the player streamed');

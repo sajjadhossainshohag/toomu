@@ -1376,7 +1376,7 @@ class DownloadService extends GetxService {
     }) async {
       // Media links via the stream proxy: full-speed pieces for every
       // connection (YouTube throttles or refuses aria2c's large ranges).
-      await infoFile.writeAsString(StreamProxy.to.routeInfoJson(info));
+      await infoFile.writeAsString(await StreamProxy.to.routeInfoJson(info));
       return yt.runWithoutUrl(task.id, [
         ...argsWith(aria2c: aria2c),
         '--load-info-json', infoFile.path,

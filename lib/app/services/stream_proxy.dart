@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
+import '../core/utils/json_off_thread.dart';
 import '../core/utils/lan_http.dart';
 import '../data/models/yt_info.dart';
 import '../data/providers/youtube_provider.dart';
@@ -198,38 +199,57 @@ class StreamProxy extends GetxService {
   /// so downloads — yt-dlp's own and aria2c's parallel connections, which
   /// ask for huge ranges YouTube throttles or refuses — are fetched in
   /// pieces YouTube serves at full speed. Unchanged if nothing applies.
-  String routeInfoJson(String json) {
+  /// The JSON can be megabytes: it is read and written off the UI thread, only the links are swapped here.
+  Future<String> routeInfoJson(String json) async {
     if (_server == null) return json;
     try {
-      final info = jsonDecode(json) as Map<String, dynamic>;
-      final id = info['id'] as String?;
-      var routed = 0;
-      void route(Map<String, dynamic> f) {
-        final url = f['url'];
-        final protocol = f['protocol'] as String?;
-        if (url is! String || (protocol != null && protocol != 'https' && protocol != 'http')) return;
-        final headers = <String, String>{
-          for (final e in ((f['http_headers'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}',
-        };
-        final local = _wrap(url, headers: headers, videoId: id, partial: false, player: false);
-        if (local != url) {
-          f['url'] = local;
-          routed++;
-        }
+      final found = await parseOffThread(json, _mediaLinks);
+      final local = <int, String>{};
+      for (final (i, link) in found.links.indexed) {
+        final to = _wrap(link.url, headers: link.headers, videoId: found.id, partial: false, player: false);
+        if (to != link.url) local[i] = to;
       }
-
-      for (final key in ['formats', 'requested_formats']) {
-        for (final f in (info[key] as List?) ?? const []) {
-          if (f is Map<String, dynamic>) route(f);
-        }
-      }
-      route(info); // a single-format result keeps its link at the top
-      return routed == 0 ? json : jsonEncode(info);
+      return local.isEmpty ? json : await _withLinks(json, local);
     } catch (e) {
       debugPrint('[Proxy] info JSON left as is: $e');
       return json;
     }
   }
+
+  /// The entries of a yt-dlp info JSON that carry a media link, always in the same order.
+  static List<Map<String, dynamic>> _linked(Map<String, dynamic> info) => [
+        for (final key in const ['formats', 'requested_formats'])
+          for (final f in (info[key] as List?) ?? const [])
+            if (f is Map<String, dynamic> && _hasMediaLink(f)) f,
+        if (_hasMediaLink(info)) info, // a single-format result keeps its link at the top
+      ];
+
+  static bool _hasMediaLink(Map<String, dynamic> f) {
+    final protocol = f['protocol'] as String?;
+    return f['url'] is String && (protocol == null || protocol == 'https' || protocol == 'http');
+  }
+
+  static ({String? id, List<({String url, Map<String, String> headers})> links}) _mediaLinks(String json) {
+    final info = jsonDecode(json) as Map<String, dynamic>;
+    return (
+      id: info['id'] as String?,
+      links: [
+        for (final f in _linked(info))
+          (
+            url: f['url'] as String,
+            headers: {for (final e in ((f['http_headers'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'},
+          ),
+      ],
+    );
+  }
+
+  /// Static: the closure sent to the other isolate must not carry `this`.
+  static Future<String> _withLinks(String json, Map<int, String> links) => parseOffThread(json, (text) {
+        final info = jsonDecode(text) as Map<String, dynamic>;
+        final entries = _linked(info);
+        links.forEach((i, url) => entries[i]['url'] = url);
+        return jsonEncode(info);
+      });
 
   /// yt-dlp's links for [videoId]: files playing from fast links carry on
   /// with these (already-identical files only).

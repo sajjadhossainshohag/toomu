@@ -7,6 +7,7 @@ import 'package:logging/logging.dart';
 
 import '../exceptions/exceptions.dart';
 import '../extensions/helpers_extension.dart';
+import '../extensions/off_thread.dart';
 import '../retry.dart';
 import '../videos/streams/mixins/hls_stream_info.dart';
 import '../videos/streams/streams.dart';
@@ -318,7 +319,7 @@ class YoutubeHttpClient extends http.BaseClient {
       //final now = DateTime.now();
       //_log(raw.body,
       //    '${now.minute}.${now.second}.${now.millisecond}-$action-POST');
-      return json.decode(raw.body);
+      return decodeOffThread(raw.body); // Toomu: off the UI thread
     });
   }
 

@@ -69,12 +69,41 @@ final _results = {
 };
 
 class _FakeYoutube extends YoutubeHttpClient {
+  _FakeYoutube([this.padding = 0]);
+
+  /// Real pages are hundreds of KB, which are parsed on another isolate.
+  final int padding;
+
   @override
   Future<String> getString(dynamic url, {Map<String, String> headers = const {}, bool validate = true}) async =>
-      '<html><script>var ytInitialData = ${jsonEncode(_results)};</script></html>';
+      '<html><script>/* ${'x' * padding} */</script><script>var ytInitialData = ${jsonEncode(_results)};</script></html>';
+}
+
+class _NoData extends _FakeYoutube {
+  _NoData(super.padding);
+
+  @override
+  Future<String> getString(dynamic url, {Map<String, String> headers = const {}, bool validate = true}) async =>
+      '<html><script>/* ${'x' * padding} */</script></html>';
 }
 
 void main() {
+  test('a page of real size gives the same results as a small one', () async {
+    final small = await YoutubeProvider(http: _FakeYoutube()).search('dal');
+    final large = await YoutubeProvider(http: _FakeYoutube(300 << 10)).search('dal');
+    expect([for (final v in large.videos) '$v'], [for (final v in small.videos) '$v']);
+    expect(large.videos, hasLength(2));
+  });
+
+  test('a page without results data fails as before, at any size', () async {
+    for (final size in [0, 300 << 10]) {
+      await expectLater(
+        YoutubeProvider(http: _NoData(size)).search('dal'),
+        throwsA(isA<TransientFailureException>()),
+      );
+    }
+  });
+
   test('Shorts load when YouTube sends a view count as text runs', () async {
     final page = await YoutubeProvider(http: _FakeYoutube()).search('dal #shorts');
 

@@ -287,7 +287,7 @@ void main() {
     expect(proxy.wrap('https://example.com/a.mp4'), 'https://example.com/a.mp4');
   });
 
-  test("yt-dlp's download links are routed through the proxy, other entries left alone", () {
+  test("yt-dlp's download links are routed through the proxy, other entries left alone", () async {
     lookupDone.complete();
     final media = yt.url('full');
     final json = jsonEncode({
@@ -297,13 +297,40 @@ void main() {
         {'format_id': 'sb0', 'protocol': 'mhtml', 'url': 'https://i.ytimg.com/sb/abc/storyboard.jpg'},
       ],
     });
-    final routed = jsonDecode(proxy.routeInfoJson(json)) as Map<String, dynamic>;
+    final routed = jsonDecode(await proxy.routeInfoJson(json)) as Map<String, dynamic>;
     final formats = routed['formats'] as List;
     // The same file as the player's, under its own address (the data meter counts players only).
     expect(formats[0]['url'], '${proxy.wrap(media, videoId: 'abc')}-dl');
     expect(formats[0]['url'], startsWith('http://127.0.0.1:'));
     expect(formats[1]['url'], 'https://i.ytimg.com/sb/abc/storyboard.jpg');
-    expect(proxy.routeInfoJson('not json'), 'not json');
+    expect(await proxy.routeInfoJson('not json'), 'not json');
+  });
+
+  test('a long video\'s info JSON (megabytes) is routed the same, everything else kept', () async {
+    lookupDone.complete();
+    final media = yt.url('full');
+    final info = {
+      'id': 'abc',
+      'title': 'লম্বা ভিডিও',
+      'description': 'd' * (200 << 10),
+      'url': media,
+      'formats': [
+        {'format_id': 'sb0', 'protocol': 'mhtml', 'url': 'https://i.ytimg.com/sb/abc/storyboard.jpg'},
+        {'format_id': '137', 'protocol': 'https', 'url': media},
+      ],
+    };
+    final routed = jsonDecode(await proxy.routeInfoJson(jsonEncode(info))) as Map<String, dynamic>;
+    final local = (routed['formats'] as List)[1]['url'] as String;
+    expect(local, startsWith('http://127.0.0.1:'));
+    expect(routed['url'], local);
+    expect(routed, {
+      ...info,
+      'url': local,
+      'formats': [
+        (info['formats']! as List)[0],
+        {'format_id': '137', 'protocol': 'https', 'url': local},
+      ],
+    });
   });
 
   test('a server that ignores the range never gets wrong bytes into the output', () async {

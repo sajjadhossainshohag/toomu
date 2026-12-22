@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 
 import '../../../youtube_explode_dart.dart';
 import '../../extensions/helpers_extension.dart';
+import '../../extensions/off_thread.dart';
 import '../../retry.dart';
 import '../models/initial_data.dart';
 import '../models/youtube_page.dart';
@@ -42,12 +43,17 @@ class SearchPage extends YoutubePage<_InitialData> {
   }) {
     final url =
         'https://www.youtube.com/results?search_query=${Uri.encodeQueryComponent(queryString)}&sp=${filter.value}';
-    return retry(httpClient, () async {
-      final raw = await httpClient.getString(url);
-      return SearchPage.parse(raw, queryString);
-    });
-    // ask for next page
+    // Toomu: the page is parsed on another isolate, outside retry as before (it used to be parsed on first use).
+    return retry(httpClient, () => httpClient.getString(url)).then(
+      (raw) async => SearchPage.id(
+        queryString,
+        _InitialData(await parseOffThread(raw, _initialDataOf)),
+      ),
+    );
   }
+
+  static JsonMap _initialDataOf(String raw) =>
+      SearchPage.parse(raw, '').initialData.root;
 
   ///
   SearchPage.parse(String raw, this.queryString)
