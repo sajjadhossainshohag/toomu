@@ -156,6 +156,9 @@ class VideoPlayerView extends GetView<VideoPlaybackController> {
                     onScaleStart: controller.onScaleStart,
                     onScaleUpdate: controller.onScaleUpdate,
                     onScaleEnd: controller.onScaleEnd,
+                    canHold: () => controller.canHold,
+                    onHoldStart: controller.startHold,
+                    onHoldEnd: controller.endHold,
                   ),
 
                   // On its way to or from the corner box, the box is too small for them (and they're hidden).
@@ -174,6 +177,7 @@ class VideoPlayerView extends GetView<VideoPlaybackController> {
                               ),
                               _Controls(compact: compact),
                               const _GestureFeedbackCard(),
+                              const _HoldChip(),
                               _ResumedChip(compact: compact),
                             ],
                           ),
@@ -1000,6 +1004,39 @@ class _GestureFeedbackCard extends GetView<VideoPlaybackController> {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  });
+}
+
+/// "2x" at the top while a finger rests on the video.
+class _HoldChip extends GetView<VideoPlaybackController> {
+  const _HoldChip();
+
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    if (!controller.holding.value) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Container(
+            margin: const EdgeInsets.only(top: 14),
+            padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.6),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text('2x', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                SizedBox(width: 4),
+                Icon(Icons.fast_forward_rounded, color: Colors.white, size: 18),
+              ],
+            ),
           ),
         ),
       ),

@@ -92,7 +92,7 @@ enum _Drag { seek, brightness, volume, zoom, dismiss }
 
 /// MX Player-style playback: libmpv (media_kit) plus gestures — swipe left
 /// edge for brightness, right edge for volume, sideways to seek, double-tap
-/// to skip ±10 s, pinch to zoom — and lock, aspect, rotate, speed, tracks,
+/// to skip ±10 s, hold for 2x, pinch to zoom — and lock, aspect, rotate, speed, tracks,
 /// playlist and resume.
 class VideoPlaybackController extends GetxController with WidgetsBindingObserver {
   /// Plays [args] in the player: the open one when there is one (under a sheet, the in-app browser opened from
@@ -306,6 +306,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     _subs.addAll([
       player.stream.playing.listen((v) {
         playing.value = v;
+        if (!v) endHold();
         if (!inPip.value) v ? _scheduleHide() : showControls(autoHide: false);
         _syncPlatform();
       }),
@@ -372,6 +373,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   @override
   void onClose() {
+    endHold(); // the sound may go on without this screen
     _savePosition();
     for (final s in _subs) {
       s.cancel();
@@ -403,6 +405,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) endHold();
     // Back in sight, or going into PiP ("inactive": visible). The screen coming back on with the PiP window showing
     // reports nothing here: Android's onStart sends 'pipShown' for that.
     if (state == AppLifecycleState.resumed || (state == AppLifecycleState.inactive && inPip.value)) {
@@ -732,6 +735,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   }
 
   Future<void> load(VideoPlaylist args) {
+    endHold();
     _resolve = args.resolve;
     _startAt = args.startAt;
     _session.attach(args, _screenHandler);
@@ -1218,7 +1222,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
           SheetOption(value: r, label: r == 1.0 ? 'Normal' : '${r}x'),
       ],
     );
-    if (picked != null) await player.setRate(picked);
+    if (picked != null) setSpeed(picked);
     _scheduleHide();
   }
 
@@ -1440,8 +1444,47 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     VolumeController.instance.addListener((v) => _volume = v);
   }
 
+  /// The speed while a finger rests on the playing video, as in YouTube.
+  static const holdSpeed = 2.0;
+
+  final holding = false.obs;
+  double _speedBeforeHold = 1;
+
+  /// Fingers that came down during a hold don't seek or zoom, also after it ends.
+  bool _swipeOff = false;
+
+  @visibleForTesting
+  void setSpeed(double v) => unawaited(player.setRate(v));
+
+  /// Only while the video plays, at less than 2x (a hold never slows it down), and not in a Watch together room,
+  /// where the speed is everyone's.
+  bool get canHold =>
+      playing.value &&
+      !locked.value &&
+      !inPip.value &&
+      !panelMoving.value &&
+      rate.value < holdSpeed &&
+      (_session.private || WatchTogetherService.to.role.value == TogetherRole.none);
+
+  void startHold() {
+    if (holding.value || !canHold) return;
+    holding.value = true;
+    _speedBeforeHold = rate.value;
+    setSpeed(holdSpeed);
+    unawaited(HapticFeedback.selectionClick());
+    _hideControls();
+  }
+
+  /// Back to the speed before the hold: the finger let go, or the video paused, changed or left the screen.
+  void endHold() {
+    if (!holding.value) return;
+    holding.value = false;
+    setSpeed(_speedBeforeHold);
+  }
+
   void onScaleStart(ScaleStartDetails d) {
-    if (locked.value) return;
+    _swipeOff = holding.value;
+    if (locked.value || _swipeOff) return;
     _drag = d.pointerCount >= 2 ? _Drag.zoom : null;
     _dragStart = d.localFocalPoint;
     _dragStartGlobal = d.focalPoint;
@@ -1452,7 +1495,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   }
 
   void onScaleUpdate(ScaleUpdateDetails d) {
-    if (locked.value || viewSize == Size.zero) return;
+    if (locked.value || _swipeOff || viewSize == Size.zero) return;
     if (d.pointerCount >= 2) _drag = _Drag.zoom;
     final delta = d.localFocalPoint - _dragStart;
     if (_drag == null) {
@@ -1497,6 +1540,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   }
 
   void onScaleEnd(ScaleEndDetails d) {
+    if (_swipeOff) return;
     if (_drag == _Drag.zoom) _saveView();
     if (_drag == _Drag.dismiss) {
       final p = panel;
