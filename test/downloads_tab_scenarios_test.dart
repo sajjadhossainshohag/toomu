@@ -76,6 +76,20 @@ void main() {
     }
   }
 
+  /// The "deleted" message closes on a real clock in these tests: swiped away here, or on a slow machine it closes
+  /// just as the test ends ("An animation is still running even after the widget tree was disposed"). Swiped, as
+  /// GetX loses track of a message shown right after closeAllSnackbars and can't close it.
+  Future<void> closeMessage(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    final message = find.byKey(const Key('dismissible'));
+    if (message.evaluate().isEmpty) return; // already gone
+    await tester.drag(message, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await Future<void>.delayed(const Duration(milliseconds: 250)); // GetX takes it out 200 ms after the swipe
+    await tester.pumpAndSettle();
+    expect(message, findsNothing);
+  }
+
   // Widget tests first: a plain test's controller leaves its after-the-first-frame work waiting for a frame.
   testWidgets('clearing the finished downloads with their files stops the video that was playing one of them', (
     tester,
@@ -95,6 +109,7 @@ void main() {
       expect(File(movie.filePath).existsSync(), isFalse);
       expect(h.service.tasks, isEmpty);
       expect(videos.stopped, contains(movie.filePath));
+      await closeMessage(tester);
     });
   });
 
@@ -113,6 +128,20 @@ void main() {
       expect(h.service.tasks, isEmpty);
       expect(File(song.filePath).existsSync(), isTrue);
       expect(videos.stopped, isEmpty);
+      await closeMessage(tester);
+    });
+  });
+
+  testWidgets('a song whose file is gone says so instead of playing', (tester) async {
+    await tester.runAsync(() async {
+      final c = await tab();
+      final gone = finished('Gone song', onPhone: false);
+      await tester.pumpWidget(const GetMaterialApp(home: Scaffold()));
+      await c.open(gone);
+      await settle(tester);
+      expect(find.text('File missing'), findsOneWidget);
+      expect(AudioPlayerService.to.queue, isEmpty);
+      await closeMessage(tester);
     });
   });
 
@@ -126,13 +155,6 @@ void main() {
     expect(audio.queue.map((t) => t.title), ['Second', 'Third']);
     expect(audio.queue[audio.player.currentIndex!].title, 'Second');
     expect(phone.player!.uris.every((u) => File(Uri.parse(u).toFilePath()).existsSync()), isTrue);
-  });
-
-  test('a song whose file is gone says so instead of playing', () async {
-    final c = await tab();
-    final gone = finished('Gone song', onPhone: false);
-    await c.open(gone);
-    expect(AudioPlayerService.to.queue, isEmpty);
   });
 
   test('tapping a downloading row pauses it, tapping again finishes it', () async {

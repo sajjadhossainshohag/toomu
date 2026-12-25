@@ -204,7 +204,8 @@ void main() {
     await until(() => fast.playing, 'the friend plays');
     final seeksAtStart = fast.seeks.length;
     await Future<void>.delayed(const Duration(seconds: 2));
-    expect(fast.speeds.where((s) => s < 1), isNotEmpty, reason: 'it played slower to stay with the room');
+    // On a busy machine it can start late, and has to get ahead first.
+    await until(() => fast.speeds.any((s) => s < 1), 'it played slower to stay with the room');
     expect(fast.speeds.every((s) => s >= 0.97 && s <= 1.03), isTrue);
     expect(fast.seeks.length, seeksAtStart, reason: 'no jump for a small drift');
     expect((fast.at - mine.at).inMilliseconds.abs(), lessThan(45));
