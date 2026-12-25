@@ -1,36 +1,61 @@
-/// Compares names as people read them: numbers by value ("Episode 2" before "Episode 10"), letters ignoring
-/// case, as file managers and MX Player sort.
-int compareNatural(String a, String b) {
-  final x = a.toLowerCase();
-  final y = b.toLowerCase();
+/// Sorts [list] by name as people read names: numbers by value ("Episode 2" before "Episode 10"), letters
+/// ignoring case, as file managers and MX Player sort. Each name is prepared once, not in every comparison:
+/// libraries hold thousands of files.
+void sortNaturally<T>(List<T> list, String Function(T) nameOf) {
+  final names = <_Name>[];
+  for (var i = 0; i < list.length; i++) {
+    names.add(_Name(nameOf(list[i]), i));
+  }
+  names.sort(_Name.compare);
+  final before = [...list];
+  for (var i = 0; i < names.length; i++) {
+    list[i] = before[names[i].at];
+  }
+}
+
+// A class, not a record: reading a record's fields took most of the sort's time.
+class _Name {
+  _Name(this.name, this.at) : key = naturalKey(name);
+
+  final String name;
+  final String key;
+  final int at;
+
+  static int compare(_Name a, _Name b) {
+    final c = a.key.compareTo(b.key);
+    return c != 0 ? c : a.name.compareTo(b.name);
+  }
+}
+
+/// [name] rewritten so that plain string order is the natural one: lower case, and each number as a "0" (it
+/// sorts against letters as digits do), its length without leading zeros, then its digits.
+String naturalKey(String name) {
+  final s = name.toLowerCase();
+  final out = StringBuffer();
+  var copied = 0;
   var i = 0;
-  var j = 0;
-  while (i < x.length && j < y.length) {
-    final cx = x.codeUnitAt(i);
-    final cy = y.codeUnitAt(j);
-    if (_digit(cx) && _digit(cy)) {
-      final si = i;
-      final sj = j;
-      while (i < x.length && _digit(x.codeUnitAt(i))) {
-        i++;
-      }
-      while (j < y.length && _digit(y.codeUnitAt(j))) {
-        j++;
-      }
-      // By value: leading zeros aside, the longer run is larger; equal lengths compare digit by digit.
-      final nx = x.substring(si, i).replaceFirst(RegExp(r'^0+(?=\d)'), '');
-      final ny = y.substring(sj, j).replaceFirst(RegExp(r'^0+(?=\d)'), '');
-      if (nx.length != ny.length) return nx.length - ny.length;
-      final c = nx.compareTo(ny);
-      if (c != 0) return c;
+  while (i < s.length) {
+    if (!_digit(s.codeUnitAt(i))) {
+      i++;
       continue;
     }
-    if (cx != cy) return cx - cy;
-    i++;
-    j++;
+    out.write(s.substring(copied, i));
+    var start = i;
+    while (i < s.length && _digit(s.codeUnitAt(i))) {
+      i++;
+    }
+    while (start < i - 1 && s.codeUnitAt(start) == 0x30) {
+      start++;
+    }
+    out
+      ..write('0')
+      ..writeCharCode(i - start)
+      ..write(s.substring(start, i));
+    copied = i;
   }
-  final rest = (x.length - i) - (y.length - j);
-  return rest != 0 ? rest : a.compareTo(b);
+  if (copied == 0) return s;
+  out.write(s.substring(copied));
+  return out.toString();
 }
 
 bool _digit(int c) => c >= 0x30 && c <= 0x39;

@@ -126,7 +126,7 @@ class VideosController extends GetxController {
       case VideoSort.recent:
         all.sort((a, b) => b.dateAdded.compareTo(a.dateAdded));
       case VideoSort.name:
-        all.sort((a, b) => compareNatural(a.title, b.title));
+        sortNaturally(all, (v) => v.title);
       case VideoSort.size:
         all.sort((a, b) => b.size.compareTo(a.size));
       case VideoSort.duration:
@@ -141,8 +141,9 @@ class VideosController extends GetxController {
     for (final v in videos) {
       map.putIfAbsent(_folderKey(v), () => []).add(v);
     }
-    return map.entries.map((e) => VideoFolder(e.value.first.folder ?? 'Other', e.value, key: e.key)).toList()
-      ..sort((a, b) => compareNatural(a.name, b.name));
+    final folders = map.entries.map((e) => VideoFolder(e.value.first.folder ?? 'Other', e.value, key: e.key)).toList();
+    sortNaturally(folders, (f) => f.name);
+    return folders;
   }
 
   /// MediaStore names only the folder: its path tells two of one name apart.

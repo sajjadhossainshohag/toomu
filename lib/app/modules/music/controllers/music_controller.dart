@@ -128,7 +128,7 @@ class MusicController extends GetxController {
     if (cached != null && _sortedBy == by) return cached;
     switch (by) {
       case SongSort.title:
-        all.sort((a, b) => compareNatural(a.title, b.title));
+        sortNaturally(all, (t) => t.title);
       case SongSort.recent:
         all.sort((a, b) => (b.dateAdded ?? 0).compareTo(a.dateAdded ?? 0));
       case SongSort.duration:
@@ -164,8 +164,8 @@ class MusicController extends GetxController {
         subtitle: sub == null ? count : '${sub(e.value.first)} • $count',
         tracks: e.value,
       );
-    }).toList()
-      ..sort((a, b) => compareNatural(a.title, b.title));
+    }).toList();
+    sortNaturally(groups, (g) => g.title);
     return groups;
   }
 
