@@ -41,7 +41,8 @@ class WatchDetailsController extends GetxController {
     } catch (e) {
       debugPrint('[Watch] details of $videoId failed: $e');
       if (!isClosed) {
-        error.value = ErrorText.of(e);
+        // Not ErrorText's words for it: they are about downloading, and the video may well be playing.
+        error.value = e is VideoUnplayableException ? "YouTube didn't give this video's details." : ErrorText.of(e);
         loading.value = false;
       }
       return;

@@ -8,7 +8,10 @@ import '../../../core/utils/chapters.dart';
 import 'account_feed.dart';
 
 class WatchNextPage {
-  const WatchNextPage(this.related, this.commentsToken, [this.chapters = const []]);
+  const WatchNextPage(this.related, this.commentsToken, [this.chapters = const [], this.video]);
+
+  /// The video itself, as this answer tells it (no length); null when it says nothing about it.
+  final Video? video;
 
   final List<Video> related;
 
@@ -59,7 +62,7 @@ class WatchNext {
 
   Future<WatchNextPage> next(String videoId) async {
     final text = await _post({'videoId': videoId});
-    return Isolate.run(() => parseNext(jsonDecode(text) as Map<String, dynamic>));
+    return Isolate.run(() => parseNext(jsonDecode(text) as Map<String, dynamic>, videoId));
   }
 
   Future<WatchNextComments> comments(String token) async {
@@ -86,7 +89,7 @@ class WatchNext {
     return text;
   }
 
-  static WatchNextPage parseNext(Map json) {
+  static WatchNextPage parseNext(Map json, [String? videoId]) {
     final two = (json['contents'] as Map?)?['twoColumnWatchNextResults'] as Map?;
     final related = <Video>[];
     for (final item
@@ -103,7 +106,37 @@ class WatchNext {
       final section = (c is Map ? c['itemSectionRenderer'] : null) as Map?;
       if (section?['sectionIdentifier'] == 'comment-item-section') comments ??= _token(section!['contents']);
     }
-    return WatchNextPage(related, comments, Chapters.fromWatchPage(json));
+    return WatchNextPage(related, comments, Chapters.fromWatchPage(json), videoId == null ? null : _video(two, videoId));
+  }
+
+  /// The title, channel, views, date and description under the player.
+  static Video? _video(Map? two, String videoId) {
+    Map? primary, secondary;
+    for (final c in (((two?['results'] as Map?)?['results'] as Map?)?['contents'] as List?) ?? const []) {
+      if (c is! Map) continue;
+      primary ??= c['videoPrimaryInfoRenderer'] as Map?;
+      secondary ??= c['videoSecondaryInfoRenderer'] as Map?;
+    }
+    final title = AccountFeed.text(primary?['title']);
+    final owner = (secondary?['owner'] as Map?)?['videoOwnerRenderer'] as Map?;
+    final channel = ((owner?['navigationEndpoint'] as Map?)?['browseEndpoint'] as Map?)?['browseId'];
+    if (title == null || title.isEmpty || channel is! String || !ChannelId.validateChannelId(channel)) return null;
+    final count = (primary?['viewCount'] as Map?)?['videoViewCountRenderer'] as Map?;
+    return Video(
+      VideoId(videoId),
+      title,
+      AccountFeed.text(owner?['title']) ?? '',
+      ChannelId(channel),
+      null,
+      AccountFeed.text(primary?['relativeDateText']) ?? AccountFeed.text(primary?['dateText']),
+      null,
+      AccountFeed.text(secondary?['attributedDescription']) ?? '',
+      null,
+      ThumbnailSet(videoId),
+      null,
+      Engagement(AccountFeed.parseViews(AccountFeed.text(count?['viewCount'])), null, null),
+      false,
+    );
   }
 
   static WatchNextComments parseComments(Map json) {

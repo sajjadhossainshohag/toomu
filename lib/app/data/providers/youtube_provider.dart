@@ -83,9 +83,10 @@ final commentAvatars = Expando<String>('comment avatar');
 /// YouTube search, home feed, video details and the fast stream lookup
 /// (youtube_explode_dart). Downloads are done by yt-dlp (YtDlpService).
 class YoutubeProvider implements WatchSource, ChannelSource {
-  YoutubeProvider({YoutubeHttpClient? http}) : this._(http ?? YoutubeHttp());
+  YoutubeProvider({YoutubeHttpClient? http, WatchNext? watchNext})
+      : this._(http ?? YoutubeHttp(), watchNext ?? WatchNext());
 
-  YoutubeProvider._(this._http) : _yt = YoutubeExplode(httpClient: _http);
+  YoutubeProvider._(this._http, this._watchNext) : _yt = YoutubeExplode(httpClient: _http);
 
   final YoutubeHttpClient _http;
   final YoutubeExplode _yt;
@@ -134,8 +135,19 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     return seconds == 0 ? null : Duration(seconds: seconds);
   }
 
+  /// The watch page's details. YouTube can refuse that page for a video that plays (nothing to do with being
+  /// signed in: it is asked without the account), so the answer that brings Up next tells them then.
   @override
-  Future<Video> video(String videoId) => _yt.videos.get(videoId);
+  Future<Video> video(String videoId) async {
+    try {
+      return await _yt.videos.get(videoId);
+    } catch (e) {
+      final told = await _next(videoId).then<Video?>((page) => page.video, onError: (Object _) => null);
+      if (told == null) rethrow;
+      debugPrint('[Watch] page of $videoId refused, details from Up next: $e');
+      return told;
+    }
+  }
 
   @override
   Future<Channel> channel(ChannelId id) => _yt.channels.get(id);
@@ -242,7 +254,7 @@ class YoutubeProvider implements WatchSource, ChannelSource {
     return more == null ? null : _videosPage(more);
   });
 
-  final _watchNext = WatchNext();
+  final WatchNext _watchNext;
 
   // Up next and the comments come in one answer, asked for together by the watch page: fetched once.
   final _nextPages = <String, Future<WatchNextPage>>{};
