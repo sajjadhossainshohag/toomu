@@ -14,6 +14,7 @@ import '../core/utils/battery_drain.dart';
 import '../core/utils/device_profile.dart';
 import '../core/utils/frame_stats.dart';
 import '../core/utils/host_os.dart';
+import '../core/utils/mpv_players.dart';
 import '../core/utils/open_files.dart';
 import '../core/utils/subtitles.dart';
 import '../core/utils/video_frame_rate.dart';
@@ -179,6 +180,7 @@ class VideoSessionService extends GetxService {
         bufferSize: DeviceProfile.lowEnd ? 16 << 20 : 32 << 20,
       ),
     );
+    unawaited(MpvPlayers.instance?.track(_player!));
     _video = VideoController(
       _player!,
       configuration: Platform.isAndroid

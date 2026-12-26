@@ -9,6 +9,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../../core/utils/feed_preview_rules.dart';
 import '../../../core/utils/host_os.dart';
+import '../../../core/utils/mpv_players.dart';
 import '../../../services/data_saver_service.dart';
 import '../../../services/stream_proxy.dart';
 import '../../../services/video_session_service.dart';
@@ -237,6 +238,7 @@ class MpvPreviewPlayer implements PreviewPlayer {
     final p = Player(
       configuration: const PlayerConfiguration(title: 'Toomu preview', logLevel: MPVLogLevel.error, bufferSize: 4 << 20),
     );
+    unawaited(MpvPlayers.instance?.track(p));
     _video = VideoController(
       p,
       configuration: Platform.isAndroid

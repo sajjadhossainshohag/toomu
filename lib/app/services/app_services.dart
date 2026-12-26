@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:path_provider/path_provider.dart';
 
+import '../core/utils/mpv_players.dart';
 import '../core/utils/startup_timing.dart';
 import '../core/values/app_constants.dart';
 import '../data/repositories/video_resume_repository.dart';
@@ -26,6 +30,17 @@ import 'ytdlp_service.dart';
 /// Registers app-lifetime services in dependency order.
 /// Feature-scoped controllers live in each module's Binding instead.
 abstract class AppServices {
+  static Future<void> _silenceLeftoverPlayers() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final players = MpvPlayers.instance = MpvPlayers(File('${dir.path}/mpv_players'));
+      final left = players.silenceLeftovers();
+      if (left > 0) debugPrint('[Player] silenced $left player(s) left from before the app was closed');
+    } catch (e) {
+      debugPrint('[Player] players left from before could not be silenced: $e');
+    }
+  }
+
   static Future<void> init() async {
     final storage = Get.put(StorageService(), permanent: true);
     for (final (box, key) in [
@@ -40,6 +55,7 @@ abstract class AppServices {
     }
     Get.put(StorageService(GetStorage(StorageService.browserBox)), tag: StorageService.browserBox, permanent: true);
     Get.put(DiagnosticsService().init(), permanent: true); // before anything logs
+    if (Platform.isAndroid) await _silenceLeftoverPlayers(); // before any player is made
     Get.put(SettingsService().init(), permanent: true);
     Get.put(BrowserStore(), permanent: true); // reads lazily, on first use
     await StartupTiming.time('crash', () => Get.putAsync(() => CrashReportService().init(), permanent: true)); // error hooks, early

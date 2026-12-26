@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../core/utils/mpv_players.dart';
 import '../../services/video_session_service.dart';
 import 'native_calls.dart';
 import 'speaker_session.dart';
@@ -51,6 +52,7 @@ class MpvSpeakerPlayer implements SpeakerPlayer {
         bufferSize: 8 << 20,
       ),
     );
+    unawaited(MpvPlayers.instance?.track(p));
     final mpv = p.platform;
     if (mpv is NativePlayer) {
       void set(String name, String value) => unawaited(
