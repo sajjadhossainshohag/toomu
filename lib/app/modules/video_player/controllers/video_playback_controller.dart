@@ -333,11 +333,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       player.stream.completed.listen((done) {
         if (done) onCompleted();
       }),
-      player.stream.error.listen((e) {
-        debugPrint('[Video] $e');
-        _lastError = e;
-        _streamFailed();
-      }),
+      player.stream.error.listen(onPlayerError),
       player.stream.width.listen((_) {
         _syncAspect();
         _syncPlatform();
@@ -374,6 +370,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
   @override
   void onClose() {
     endHold(); // the sound may go on without this screen
+    _stopWatchingStart();
     _savePosition();
     for (final s in _subs) {
       s.cancel();
@@ -578,6 +575,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     }
     if (item.isStream) {
       _logStart(sw);
+      _watchStreamStart(item);
     } else {
       // Which decoder a file got (streams log it once they play).
       Timer(const Duration(seconds: 5), () {
@@ -586,6 +584,13 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
       _watchFileLoad(item);
     }
     _syncPlatform(); // new title for the notification / PiP aspect
+  }
+
+  @visibleForTesting
+  Future<void> onPlayerError(String e) {
+    debugPrint('[Video] $e');
+    _lastError = e;
+    return _streamFailed();
   }
 
   /// mpv's last error message (shown if a file won't load).
@@ -634,17 +639,79 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
         .catchError((Object _) => debugPrint('[Video] stream not playing after 30 s'));
   }
 
+  /// A stream that never starts need not report an error: the spinner just turned for ever.
+  static const startWithin = Duration(seconds: 20);
+  Timer? _startTimer;
+  StreamSubscription<Duration>? _startSub;
+
+  /// Moves on from [item] if it has not played [startWithin] after it was opened and nothing more arrives.
+  void _watchStreamStart(VideoItem item) {
+    _stopWatchingStart();
+    _lastError = null;
+    if (!item.isStream) return;
+    var started = false;
+    Duration? last;
+    var buffered = Duration.zero;
+    // Playing: the position moves on in small steps (the jump to where it resumes is not one).
+    _startSub = player.stream.position.listen((p) {
+      final before = last;
+      last = p;
+      if (before != null && p > before && p - before < const Duration(seconds: 5)) started = true;
+    });
+    void check() {
+      if (isClosed || items.isEmpty || !identical(current, item)) return;
+      final s = player.state;
+      // Playing, or loaded and paused.
+      if (started || (!s.playing && s.duration > Duration.zero)) return _stopWatchingStart();
+      // A slow network: given more time while the buffer grows.
+      if (s.buffer > buffered) {
+        buffered = s.buffer;
+        _startTimer = Timer(startWithin, check);
+        return;
+      }
+      _stopWatchingStart();
+      debugPrint('[Video] stream not started after ${startWithin.inSeconds} s');
+      _streamFailed(force: true, play: s.playing || buffering.value);
+    }
+
+    _startTimer = Timer(startWithin, check);
+  }
+
+  void _stopWatchingStart() {
+    _startTimer?.cancel();
+    _startSub?.cancel();
+    _startSub = null;
+  }
+
+  /// The stream already reported as not playing (said once).
+  VideoItem? _gaveUpOn;
+
+  void _giveUp(VideoItem item) {
+    if (identical(_gaveUpOn, item)) return;
+    _gaveUpOn = item;
+    _stopWatchingStart();
+    debugPrint(
+      '[Video] stream failed; nothing left to try (playing=${player.state.playing}, '
+      'loaded=${player.state.duration > Duration.zero}, error=$_lastError)',
+    );
+    showSnack(
+      "Can't play this video",
+      'It stopped loading. Check your connection and try again.',
+      duration: const Duration(seconds: 6),
+    );
+  }
+
   /// A YouTube stream that won't play: switch once to its simpler
   /// combined stream, at the same position.
   bool _switching = false;
 
   ///  - fast links (no yt-dlp) → yt-dlp's links, same quality;
-  ///  - yt-dlp's links → the combined 360p stream.
+  ///  - yt-dlp's links → the combined 360p stream;
+  ///  - nothing left → say so.
   /// [force]: it certainly failed (cut off), skip the "is it stuck" check.
-  Future<void> _streamFailed({bool force = false}) async {
+  Future<void> _streamFailed({bool force = false, bool play = true}) async {
     if (!current.isStream || _switching) return;
     final failed = current;
-    if (!failed.provisional && failed.fallback == null) return;
     _switching = true;
     try {
       if (!force) {
@@ -659,12 +726,13 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
         if (isClosed || !stuck || !identical(current, failed)) return;
       }
       final next = await _session.replacementFor(failed);
-      if (isClosed || next == null || !identical(current, failed)) return;
+      if (isClosed || !identical(current, failed)) return;
+      if (next == null) return _giveUp(failed);
       debugPrint(
         '[Video] stream failed; switching to '
         '${failed.provisional ? 'yt-dlp links' : (next.quality ?? 'the combined stream')}',
       );
-      await _switchStream(next, play: true);
+      await _switchStream(next, play: play);
     } finally {
       _switching = false;
     }
@@ -1270,6 +1338,7 @@ class VideoPlaybackController extends GetxController with WidgetsBindingObserver
     buffering.value = true;
     // A new stream drops the subtitles mpv had: they are added again.
     await _openWithSubtitles(item, () => _session.openItem(item, play: wasPlaying, start: at));
+    _watchStreamStart(item);
     _syncPlatform(); // new aspect for PiP
   }
 
