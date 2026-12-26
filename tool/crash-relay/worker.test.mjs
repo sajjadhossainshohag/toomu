@@ -105,6 +105,7 @@ function fakeD1() {
       const stmt = (args = []) => ({
         bind: (...a) => stmt(a),
         async first() {
+          if (sql.startsWith('DELETE FROM crashes')) return crashes.delete(args[0]) ? { sig: args[0] } : null;
           if (!sql.trim().startsWith('INSERT INTO crashes')) return null;
           const [sig, kind, platform, title, message, stack, version, now, where, build] = args;
           const old = crashes.get(sig);
@@ -220,4 +221,35 @@ test('"Report this site" reports are kept one row per page, with no stack needed
   assert.equal((await again.json()).duplicate, true);
   assert.equal(e.DB.crashes.size, 2);
   assert.ok([...e.DB.crashes.values()].every((r) => r.kind === 'site'));
+});
+
+const remove = (e, sig, headers = { 'x-admin-key': 'admin-secret' }) =>
+  worker.fetch(new Request(`https://relay.example/crashes${sig === null ? '' : `?sig=${sig}`}`, { method: 'DELETE', headers }), e);
+
+test('a removed crash report leaves the list; the others stay', async () => {
+  const e = { ...env, ADMIN_KEY: 'admin-secret', DB: fakeD1() };
+  const { id } = await (await post(report(), undefined, e)).json();
+  const { id: other } = await (await post(report({ message: 'StateError: Bad state: no element' }), undefined, e)).json();
+  const res = await remove(e, id);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.deepEqual([...e.DB.crashes.keys()], [other]);
+  assert.equal((await remove(e, id)).status, 404, 'already gone');
+  // It happens again: a new report, counted from the start.
+  assert.equal((await (await post(report(), undefined, e)).json()).duplicate, false);
+});
+
+test('removing a crash report needs the admin key and the report id', async () => {
+  const e = { ...env, ADMIN_KEY: 'admin-secret', DB: fakeD1() };
+  const { id } = await (await post(report(), undefined, e)).json();
+  assert.equal((await remove(e, id, {})).status, 403);
+  assert.equal((await remove(e, id, { 'x-admin-key': 'k' })).status, 403);
+  assert.equal((await remove({ ...e, ADMIN_KEY: undefined }, id)).status, 403);
+  for (const bad of [null, '', 'zz', "'%20OR%201=1--"]) assert.equal((await remove(e, bad)).status, 400, String(bad));
+  assert.equal(e.DB.crashes.size, 1);
+});
+
+test("the stats page's browser is allowed to send the removal", async () => {
+  const pre = await list({ ...env, DB: fakeD1() }, {}, 'OPTIONS');
+  assert.match(pre.headers.get('access-control-allow-methods'), /DELETE/);
 });

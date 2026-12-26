@@ -287,6 +287,7 @@ function crashCard(c) {
       <div class="flex shrink-0 items-center gap-2">
         <span class="num rounded-full bg-brand-tint px-2.5 py-1 text-[13px] font-semibold text-brand-deep" data-f="count"></span>
         <button type="button" class="btn" data-f="copy">Copy</button>
+        <button type="button" class="btn" data-f="remove">Remove</button>
       </div>
     </div>
     <details class="mt-3">
@@ -299,7 +300,34 @@ function crashCard(c) {
   f('count').textContent = `${fmt(c.count)}×`;
   f('body').textContent = crashText(c);
   f('copy').addEventListener('click', (e) => copy(crashText(c), e.currentTarget));
+  f('remove').addEventListener('click', (e) => removeCrash(c, card, e.currentTarget));
   return card;
+}
+
+const crashCount = (n) => (n ? `${n} distinct crash${n === 1 ? '' : 'es'}, most recent first.` : 'No crashes reported.');
+
+async function removeCrash(c, card, btn) {
+  if (!confirm(`Remove this crash report?\n\n${c.title}\n\nIt comes back only if it happens again.`)) return;
+  const msg = $('crash-msg');
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${RELAY}/crashes?sig=${encodeURIComponent(c.sig)}`, {
+      method: 'DELETE',
+      headers: { 'x-admin-key': localStorage.getItem(KEY) ?? '' },
+    });
+    if (res.status === 403) {
+      localStorage.removeItem(KEY);
+      await loadCrashes();
+      msg.textContent = 'That key was refused.'; msg.classList.remove('hidden');
+      return;
+    }
+    if (!res.ok && res.status !== 404) throw new Error(`the relay answered ${res.status}`); // 404: already removed
+    card.remove();
+    msg.textContent = crashCount($('crash-list').childElementCount);
+  } catch (e) {
+    btn.disabled = false;
+    msg.textContent = `Couldn't remove it: ${e.message}. Is the newest relay deployed (npx wrangler deploy)?`;
+  }
 }
 
 async function loadCrashes() {
@@ -321,7 +349,7 @@ async function loadCrashes() {
     }
     if (!res.ok) throw new Error(`the relay answered ${res.status}`);
     const { crashes } = await res.json();
-    msg.textContent = crashes.length ? `${crashes.length} distinct crash${crashes.length === 1 ? '' : 'es'}, most recent first.` : 'No crashes reported.';
+    msg.textContent = crashCount(crashes.length);
     $('crash-list').replaceChildren(...crashes.map(crashCard));
   } catch (e) {
     msg.textContent = `Couldn't load crashes: ${e.message}.`;

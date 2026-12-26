@@ -12,11 +12,13 @@
 // GET  /stats   those counts (public: totals only).
 // GET  /crashes the stored crashes, newest first, for the website's stats page. Needs the
 //               X-Admin-Key header to match ADMIN_KEY (a secret): crash reports are private.
+// DELETE /crashes?sig=<id>  removes one stored crash (the stats page's Remove button), with the
+//               same key. The same crash reported again is stored as a new one.
 //
 // Settings (wrangler.toml / dashboard):
 //   APP_KEY       the key the app sends in X-Toomu-Key (not a secret: it only keeps out
 //                 random traffic; the size limits and rate limits do the rest)
-//   ADMIN_KEY     secret: the key the stats page sends to read /crashes (unset: /crashes is off)
+//   ADMIN_KEY     secret: the key the stats page sends to read and remove /crashes (unset: /crashes is off)
 //   DB            D1 database binding for crashes and the user count (tables created on first use)
 
 const MAX_BODY = 32 * 1024;
@@ -258,7 +260,7 @@ async function deviceStats(d, thisDay) {
 
 const CORS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET, OPTIONS',
+  'access-control-allow-methods': 'GET, DELETE, OPTIONS',
   'access-control-allow-headers': 'x-admin-key',
   'access-control-max-age': '86400',
 };
@@ -273,12 +275,16 @@ function sameKey(a, b) {
 
 async function crashes(request, env) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
-  if (request.method !== 'GET') return json({ error: 'GET only' }, 405, CORS);
+  const removing = request.method === 'DELETE';
+  if (request.method !== 'GET' && !removing) return json({ error: 'GET or DELETE only' }, 405, CORS);
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-  if (await overLimit(`admin/${ip}`, 60, 3600)) return json({ error: 'slow down' }, 429, CORS);
+  // Removals are counted apart, and more of them: clearing out a long list is one after another.
+  const over = removing ? await overLimit(`remove/${ip}`, 300, 3600) : await overLimit(`admin/${ip}`, 60, 3600);
+  if (over) return json({ error: 'slow down' }, 429, CORS);
   if (!env.ADMIN_KEY || !sameKey(request.headers.get('x-admin-key'), env.ADMIN_KEY)) return json({ error: 'forbidden' }, 403, CORS);
   const d = await db(env);
   if (!d) return json({ error: 'no database' }, 503, CORS);
+  if (removing) return removeCrash(d, new URL(request.url).searchParams.get('sig'));
   const rows = (
     await d
       .prepare(
@@ -288,6 +294,12 @@ async function crashes(request, env) {
       .all()
   ).results;
   return json({ crashes: rows.map((r) => ({ ...r, kindLabel: KINDS[r.kind] ?? r.kind })) }, 200, { ...CORS, 'cache-control': 'no-store' });
+}
+
+async function removeCrash(d, sig) {
+  if (!/^[0-9a-f]{10}$/.test(sig ?? '')) return json({ error: 'which report?' }, 400, CORS);
+  const gone = await d.prepare('DELETE FROM crashes WHERE sig = ?1 RETURNING sig').bind(sig).first();
+  return gone ? json({ ok: true }, 200, CORS) : json({ error: 'no such report' }, 404, CORS);
 }
 
 // ------------------------------------------------------------------ rate limits (Cache API)
