@@ -61,6 +61,15 @@ void main() {
     expect(r.pending(), isEmpty);
   });
 
+  test("a report of a file error says what kind of file it was, not which one", () {
+    expect(
+      CrashReporter.scrub("FileSystemException: An async operation is currently pending, path = '/data/user/0/app/files/positions.gs'"),
+      "FileSystemException: An async operation is currently pending, path = '<path>.gs'",
+    );
+    expect(CrashReporter.scrub("path = '/storage/emulated/0/Download/My.Holiday 2026'"), "path = '<path>'");
+    expect(CrashReporter.scrub("Cannot open '/storage/emulated/0/Download/Secret song.m4a.part'"), "Cannot open '<path>.part'");
+  });
+
   test('reports carry no links, file paths or e-mail addresses', () {
     final text = CrashReporter.scrub(
       "PathNotFoundException: Cannot open file, path = '/storage/emulated/0/Download/Toomu/Video/My holiday clip.mp4' "

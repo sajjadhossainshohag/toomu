@@ -60,7 +60,9 @@ class CrashReporter {
 
   /// Without what could identify the user or their downloads.
   static String scrub(String text) => text
-      .replaceAllMapped(RegExp(r'''(['"])([^'"\n]*[/\\][^'"\n]*)\1'''), (m) => '${m[1]}<path>${m[1]}')
+      // A quoted path to one of the app's own files keeps its ending (".gs", ".part"): which kind, never which one.
+      .replaceAllMapped(RegExp(r'''(['"])([^'"\n]*[/\\][^'"\n]*)\1'''),
+          (m) => '${m[1]}<path>${RegExp(r'\.(gs|bak|part|json|tmp)$').stringMatch(m[2]!) ?? ''}${m[1]}')
       .replaceAll(RegExp(r'''\b[a-z][a-z0-9+.-]*://[^\s'")\]]+''', caseSensitive: false), '<link>')
       .replaceAll(RegExp(r'(?:/storage|/sdcard|/mnt)/\S+'), '<path>')
       .replaceAll(RegExp(r'\b[A-Za-z]:\\\S+'), '<path>')
