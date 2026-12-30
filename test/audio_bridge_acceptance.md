@@ -16,7 +16,9 @@ Open **Music → Audio Bridge** on Windows and Android. The Windows debug build 
 
 | Case | Action | Expected result |
 | --- | --- | --- |
-| First connection | Start sharing on Windows, copy the pairing code from the QR or clipboard, and paste it on Android. Approve the request on Windows. | Android shows **Waiting for approval** and audio starts after approval. |
+| First connection | Start sharing on Windows. On Android, tap **Scan QR Code** and point the camera at the PC's code. Select **Allow Audio** on Windows. | Android shows **Waiting for approval** and audio starts after approval. |
+| Unrelated QR | Scan a QR code from another app, then scan the PC's Audio Bridge code. | The scanner stays open after the unrelated code. The Audio Bridge code starts pairing. |
+| Camera denied | Deny camera access, leave the scanner and open **Use pairing code instead**. Copy the PC's code, then paste it on Android. | Android connects using the pasted code and Windows still asks for approval. |
 | Rejected request | Decline a pairing request on Windows. | Android shows that the request was declined and audio stays off. A new code is shown on Windows. |
 | Reconnect | Disconnect on Android and use the new code shown by the PC. | A fresh approval starts a new audio session. The previous code fails. |
 | Wrong PC | Replace the TLS fingerprint in the invite and connect. | The phone refuses the connection before sending the pairing token. |
