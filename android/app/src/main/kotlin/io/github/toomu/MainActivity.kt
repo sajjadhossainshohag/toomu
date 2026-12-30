@@ -470,9 +470,13 @@ class MainActivity : AudioServiceFragmentActivity() {
         if (channel != null) channel.invokeMethod("intent", payload) else pendingIntent = payload
     }
 
+    private var audioBridge: io.github.toomu.audiobridge.AudioBridgeChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        audioBridge?.dispose()
+        audioBridge = io.github.toomu.audiobridge.AudioBridgeChannel(applicationContext, messenger)
         if (ytDlpEngine !== flutterEngine) {
             ytDlp?.dispose()
             ytDlp = YtDlpBridge(applicationContext, messenger)
@@ -1169,6 +1173,8 @@ class MainActivity : AudioServiceFragmentActivity() {
     }
 
     override fun onDestroy() {
+        audioBridge?.dispose()
+        audioBridge = null
         window.decorView.viewTreeObserver.let { if (it.isAlive) it.removeOnPreDrawListener(atOnce) }
         VideoMediaBridge.listener = null
         if (followingPhone) contentResolver.unregisterContentObserver(autoRotateSetting)

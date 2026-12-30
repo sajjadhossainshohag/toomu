@@ -5,6 +5,7 @@ import 'package:iconsax_flutter/iconsax_flutter.dart';
 
 import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
+import '../../../core/utils/host_os.dart';
 import '../../../data/models/track.dart';
 import '../../../widgets/app_header.dart';
 import '../../../widgets/app_search_field.dart';
@@ -16,6 +17,7 @@ import '../../../widgets/segmented_tabs.dart';
 import '../../../widgets/selection_header.dart';
 import '../../../widgets/swipe_tab_view.dart';
 import '../../../widgets/top_fade.dart';
+import '../../audio_bridge/views/audio_bridge_view.dart';
 import '../../jora_speaker/views/jora_speaker_sheet.dart';
 import '../controllers/music_controller.dart';
 import 'widgets/collection_tile.dart';
@@ -39,6 +41,12 @@ class MusicView extends GetView<MusicController> {
             title: 'Music',
             subtitle: '${controller.totalSongs} songs on this device',
             actions: <Widget>[
+              if (HostOs.isWindows || HostOs.isAndroid)
+                HeaderAction(
+                  icon: Icons.spatial_audio_rounded,
+                  tooltip: 'Audio Bridge',
+                  onTap: () => Get.to<void>(() => const AudioBridgeView()),
+                ),
               const HeaderAction(
                 icon: Iconsax.speaker_copy,
                 tooltip: 'Jora Speaker',

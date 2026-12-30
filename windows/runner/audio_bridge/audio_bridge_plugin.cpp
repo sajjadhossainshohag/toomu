@@ -4,8 +4,23 @@
 
 namespace audio_bridge {
 
+namespace {
+std::mutex capture_mutex;
+WasapiCapture* active_capture = nullptr;
+}
+
+extern "C" __declspec(dllexport) size_t ToomuAudioBridgeRead(Frame* output,
+                                                            size_t frames) {
+  const std::lock_guard<std::mutex> lock(capture_mutex);
+  return active_capture ? active_capture->ReadFrames(output, frames) : 0;
+}
+
 AudioBridgePlugin::AudioBridgePlugin(flutter::BinaryMessenger* messenger)
     : channel_(messenger, "toomu/audio_bridge", &flutter::StandardMethodCodec::GetInstance()) {
+  {
+    const std::lock_guard<std::mutex> lock(capture_mutex);
+    active_capture = &capture_;
+  }
   using flutter::EncodableList;
   using flutter::EncodableMap;
   using flutter::EncodableValue;
@@ -60,6 +75,8 @@ AudioBridgePlugin::AudioBridgePlugin(flutter::BinaryMessenger* messenger)
 
 AudioBridgePlugin::~AudioBridgePlugin() {
   channel_.SetMethodCallHandler(nullptr);
+  const std::lock_guard<std::mutex> lock(capture_mutex);
+  if (active_capture == &capture_) active_capture = nullptr;
 }
 
 }  // namespace audio_bridge

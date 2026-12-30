@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:toomu/app/core/utils/host_os.dart';
 import 'package:toomu/app/data/models/track.dart';
 import 'package:toomu/app/data/providers/local_music_provider.dart';
 import 'package:toomu/app/modules/music/controllers/music_controller.dart';
+import 'package:toomu/app/modules/music/views/music_view.dart';
 import 'package:toomu/app/services/audio_player_service.dart';
 import 'package:toomu/app/services/download_service.dart';
 import 'package:toomu/app/services/permission_service.dart';
@@ -103,6 +105,18 @@ void main() {
   }
 
   // Widget tests first: a plain test's controller leaves its after-the-first-frame load waiting for a frame.
+  testWidgets('Audio Bridge is in the Music tab on Android and Windows', (tester) async {
+    addTearDown(() => HostOs.override = null);
+    await tester.runAsync(() async {
+      await musicTab([song('One')]);
+      for (final os in ['android', 'windows', 'linux']) {
+        HostOs.override = os;
+        await tester.pumpWidget(GetMaterialApp(key: ValueKey(os), home: const Scaffold(body: MusicView())));
+        expect(find.byTooltip('Audio Bridge'), os == 'linux' ? findsNothing : findsOneWidget);
+      }
+    });
+  });
+
   group('favourites and deleting', () {
     testWidgets('a delete the phone refuses keeps the song in the list', (tester) async {
       await tester.runAsync(() async {
