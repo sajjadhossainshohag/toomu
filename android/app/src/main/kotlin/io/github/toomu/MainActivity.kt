@@ -41,6 +41,7 @@ import io.flutter.embedding.android.FlutterView
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.github.toomu.audiobridge.AudioBridgeChannel
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
@@ -470,13 +471,13 @@ class MainActivity : AudioServiceFragmentActivity() {
         if (channel != null) channel.invokeMethod("intent", payload) else pendingIntent = payload
     }
 
-    private var audioBridge: io.github.toomu.audiobridge.AudioBridgeChannel? = null
+    private var audioBridge: AudioBridgeChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         audioBridge?.dispose()
-        audioBridge = io.github.toomu.audiobridge.AudioBridgeChannel(applicationContext, messenger)
+        audioBridge = AudioBridgeChannel(applicationContext, messenger)
         if (ytDlpEngine !== flutterEngine) {
             ytDlp?.dispose()
             ytDlp = YtDlpBridge(applicationContext, messenger)
