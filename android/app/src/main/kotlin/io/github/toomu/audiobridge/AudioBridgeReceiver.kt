@@ -25,7 +25,6 @@ import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
-import java.util.TreeMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -48,7 +47,6 @@ internal class AudioBridgeReceiver(
         private const val HEADER = 21
         private const val PACKET = HEADER + PCM_BYTES + 16
         private const val FRAME_NANOS = 5_000_000L
-        private const val MAX_PACKETS = 32
     }
 
     @Volatile var status = "Connecting to PC…"
@@ -60,8 +58,7 @@ internal class AudioBridgeReceiver(
     @Volatile private var tcp: SSLSocket? = null
     val active: Boolean get() = !closed
     private val firstPacket = CountDownLatch(1)
-    private val packets = TreeMap<Int, ByteArray>()
-    private var next = 0
+    private val packets = AudioBridgeJitterBuffer()
 
     fun start() {
         Thread(::receive, "Toomu Audio Bridge network").start()
@@ -121,6 +118,8 @@ internal class AudioBridgeReceiver(
                     playback.start()
                     try {
                         receivePackets(pc, packetsSocket, out, key, session)
+                    } catch (_: SocketTimeoutException) {
+                        stop("No audio arrived from the PC. Check that both devices are still on the same network and reconnect.")
                     } finally {
                         stop("Connection to the PC ended.")
                         playback.join()
@@ -147,7 +146,7 @@ internal class AudioBridgeReceiver(
         var nextPing = lastAudio
         while (!closed) {
             val now = System.nanoTime()
-            if (now - lastAudio > TimeUnit.SECONDS.toNanos(8)) return
+            if (now - lastAudio > TimeUnit.SECONDS.toNanos(8)) throw SocketTimeoutException()
             if (now >= nextPing) {
                 control.writeByte(2)
                 control.flush()
@@ -167,20 +166,16 @@ internal class AudioBridgeReceiver(
             val sequence = header.getInt(11)
             if (sequence !in 0 until 720000 || header.getInt(15) != sequence * FRAMES ||
                 header.getShort(19).toInt() != PCM_BYTES) continue
-            synchronized(packets) {
-                if (sequence < next || packets.containsKey(sequence)) return@synchronized
-                val pcm = try {
+            val accepted = packets.offer(sequence) {
+                try {
                     cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 3, 12))
                     cipher.updateAAD(data, 0, HEADER)
                     cipher.doFinal(data, HEADER, PCM_BYTES + 16)
                 } catch (_: GeneralSecurityException) {
-                    return@synchronized
+                    null
                 }
-                if (sequence >= next + MAX_PACKETS) {
-                    packets.clear()
-                    next = sequence
-                }
-                packets[sequence] = pcm
+            }
+            if (accepted) {
                 lastAudio = System.nanoTime()
                 firstPacket.countDown()
             }
@@ -247,7 +242,7 @@ internal class AudioBridgeReceiver(
                 var deadline = System.nanoTime()
                 var appliedVolume = 0f
                 while (!closed) {
-                    val pcm = synchronized(packets) { packets.remove(next++) } ?: silence
+                    val pcm = packets.read() ?: silence
                     val desired = if (muted) 0f else volume
                     if (desired != appliedVolume) {
                         track.setVolume(desired)
