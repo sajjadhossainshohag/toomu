@@ -1,0 +1,60 @@
+#ifndef RUNNER_AUDIO_BRIDGE_WASAPI_CAPTURE_H_
+#define RUNNER_AUDIO_BRIDGE_WASAPI_CAPTURE_H_
+
+#include <windows.h>
+
+#include <array>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace audio_bridge {
+
+constexpr DWORD kSampleRate = 48000;
+constexpr WORD kChannels = 2;
+using Frame = std::array<int16_t, kChannels>;
+static_assert(sizeof(Frame) == 4);
+
+struct Endpoint {
+  std::string id;
+  std::string name;
+};
+
+struct CaptureStatus {
+  bool running = false;
+  std::string endpoint;
+  std::string error;
+  int64_t frames = 0;
+  int64_t discontinuities = 0;
+  double peak = 0;
+};
+
+class WasapiCapture {
+ public:
+  ~WasapiCapture();
+  static HRESULT ListEndpoints(std::vector<Endpoint>& endpoints);
+  HRESULT Start(const std::string& endpoint_id);
+  void RequestStop();
+  CaptureStatus GetStatus();
+  size_t ReadFrames(Frame* output, size_t capacity);
+
+ private:
+  std::string Run(const std::wstring& endpoint_id);
+  void Store(const BYTE* input, size_t count, bool discontinuity);
+
+  // Start and RequestStop are called on the runner thread.
+  HANDLE stop_ = nullptr;
+  std::thread worker_;
+  std::mutex mutex_;
+  CaptureStatus status_;
+  // Keep the newest 100 ms so a stalled consumer cannot grow latency or memory.
+  std::array<Frame, kSampleRate / 10> frames_{};
+  size_t next_ = 0;
+  size_t available_ = 0;
+};
+
+}  // namespace audio_bridge
+
+#endif  // RUNNER_AUDIO_BRIDGE_WASAPI_CAPTURE_H_

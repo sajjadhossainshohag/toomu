@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -15,6 +18,7 @@ import '../../../widgets/app_header.dart';
 import '../../../widgets/app_search_field.dart';
 import '../../../widgets/press_start.dart';
 import '../../../widgets/top_fade.dart';
+import '../../audio_bridge/views/audio_bridge_capture_view.dart';
 import '../../browser/address.dart';
 import '../../youtube/controllers/youtube_controller.dart';
 import '../../youtube/views/widgets/home_sections.dart';
@@ -37,6 +41,12 @@ class HomeHubView extends GetView<HomeController> {
               tooltip: 'Browser',
               onTap: () => Get.toNamed(Routes.browser, arguments: newTabUrl),
             ),
+            if (kDebugMode && Platform.isWindows)
+              HeaderAction(
+                icon: Icons.spatial_audio_off_rounded,
+                tooltip: 'Audio Bridge',
+                onTap: () => Get.to<void>(() => const AudioBridgeCaptureView()),
+              ),
             HeaderAction(icon: Iconsax.setting_2_copy, tooltip: 'Settings', onTap: controller.openSettings),
           ],
           bottom: AppSearchField(
