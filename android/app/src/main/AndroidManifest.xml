@@ -128,6 +128,12 @@
             android:name=".VideoActionReceiver"
             android:exported="false"/>
 
+        <!-- Audio Bridge: the PC's sound on this phone, also with the screen off. -->
+        <service
+            android:name=".audiobridge.AudioBridgeService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"/>
+
         <!-- Floating download bubble shown over the YouTube app. -->
         <service
             android:name=".BubbleService"

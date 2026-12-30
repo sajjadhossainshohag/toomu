@@ -1,6 +1,7 @@
 #include "wasapi_capture.h"
 
 #include <audioclient.h>
+#include <avrt.h>
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
 #include <initguid.h>
@@ -22,7 +23,6 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
-using Event = std::unique_ptr<void, decltype(&CloseHandle)>;
 
 struct ComApartment {
   HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -93,7 +93,8 @@ HRESULT WasapiCapture::ListEndpoints(std::vector<Endpoint>& endpoints) {
 HRESULT WasapiCapture::Start(const std::string& endpoint_id) {
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (status_.running) return HRESULT_FROM_WIN32(ERROR_BUSY);
+    // One that was asked to stop but hasn't yet (the phone left and came back) is waited for below.
+    if (status_.running && WaitForSingleObject(stop_, 0) != WAIT_OBJECT_0) return HRESULT_FROM_WIN32(ERROR_BUSY);
   }
   std::wstring id;
   if (!endpoint_id.empty()) {
@@ -157,10 +158,7 @@ size_t WasapiCapture::ReadFrames(Frame* output, size_t capacity) {
 
 void WasapiCapture::Store(const BYTE* input, size_t count, bool discontinuity) {
   const std::lock_guard<std::mutex> lock(mutex_);
-  if (discontinuity) {
-    available_ = 0;
-    ++status_.discontinuities;
-  }
+  if (discontinuity) ++status_.discontinuities;
   status_.frames += static_cast<int64_t>(count);
   const size_t kept = std::min(count, frames_.size());
   int peak = 0;
@@ -179,21 +177,21 @@ void WasapiCapture::Store(const BYTE* input, size_t count, bool discontinuity) {
   status_.peak = std::max(status_.peak, peak / 32768.0);
 }
 
-std::string WasapiCapture::Run(const std::wstring& endpoint_id) {
-  const ComApartment com;
-  if (FAILED(com.result)) return CaptureError("Could not start Windows audio", com.result);
-  ComPtr<IMMDeviceEnumerator> enumerator;
-  HRESULT result = CreateEnumerator(enumerator);
-  if (FAILED(result)) return CaptureError("Check that the Windows Audio service is running", result);
-
+HRESULT WasapiCapture::Record(IMMDeviceEnumerator* enumerator, const std::wstring& endpoint_id, bool& started,
+                              const char*& problem) {
   const bool use_default = endpoint_id.empty();
   const auto get_device = [&](ComPtr<IMMDevice>& device) {
     return use_default ? enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, &device)
                        : enumerator->GetDevice(endpoint_id.c_str(), &device);
   };
-  const Event ready(CreateEventW(nullptr, FALSE, FALSE, nullptr), CloseHandle);
-  if (!ready) return CaptureError("Could not create the audio capture event", HRESULT_FROM_WIN32(GetLastError()));
-  const HANDLE events[] = {stop_, ready.get()};
+  ComPtr<IMMDevice> device;
+  std::wstring active_id;
+  problem = "Enable a Windows sound output, then try again";
+  HRESULT result = get_device(device);
+  if (SUCCEEDED(result)) result = GetId(device.Get(), active_id);
+  if (FAILED(result)) return result;
+
+  problem = "Could not record this sound output. Try another one";
   WAVEFORMATEX format{};
   format.wFormatTag = WAVE_FORMAT_PCM;
   format.nChannels = kChannels;
@@ -201,78 +199,80 @@ std::string WasapiCapture::Run(const std::wstring& endpoint_id) {
   format.wBitsPerSample = 16;
   format.nBlockAlign = static_cast<WORD>(sizeof(Frame));
   format.nAvgBytesPerSec = kSampleRate * format.nBlockAlign;
-  constexpr DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-                          AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+  // Read every 10 ms instead of on an event: Windows before 10 1703 never signals it for loopback.
+  constexpr DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                          AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+  constexpr REFERENCE_TIME buffer = 2000000;  // 200 ms, in 100 ns
+  ComPtr<IAudioClient> client;
+  ComPtr<IAudioCaptureClient> capture;
+  result = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
+                            reinterpret_cast<void**>(client.GetAddressOf()));
+  if (SUCCEEDED(result)) result = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, buffer, 0, &format, nullptr);
+  if (SUCCEEDED(result)) result = client->GetService(IID_PPV_ARGS(&capture));
+  if (SUCCEEDED(result)) result = client->Start();
+  if (FAILED(result)) return result;
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    status_.endpoint = Utf8FromUtf16(active_id.c_str());
+  }
+  started = true;
+  problem = "Windows stopped providing sound. Check the sound output, then share again";
 
-  while (WaitForSingleObject(stop_, 0) == WAIT_TIMEOUT) {
-    ComPtr<IMMDevice> device;
-    std::wstring active_id;
-    result = get_device(device);
-    if (SUCCEEDED(result)) result = GetId(device.Get(), active_id);
-    if (FAILED(result)) return CaptureError("Enable a Windows sound output, then try again", result);
-    ComPtr<IAudioClient> client;
-    result = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
-                              reinterpret_cast<void**>(client.GetAddressOf()));
-    if (SUCCEEDED(result)) {
-      result = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, &format, nullptr);
+  auto next_check = Clock::now();
+  while (WaitForSingleObject(stop_, 10) == WAIT_TIMEOUT) {
+    UINT32 pending = 0;
+    while (SUCCEEDED(result = capture->GetNextPacketSize(&pending)) && pending) {
+      BYTE* data = nullptr;
+      UINT32 count = 0;
+      DWORD packet_flags = 0;
+      result = capture->GetBuffer(&data, &count, &packet_flags, nullptr, nullptr);
+      if (FAILED(result) || result == AUDCLNT_S_BUFFER_EMPTY) break;
+      Store(packet_flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : data, count,
+            (packet_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
+      result = capture->ReleaseBuffer(count);
+      if (FAILED(result)) break;
     }
-    if (FAILED(result)) {
-      return CaptureError("Could not capture this output in shared mode. Try another Windows sound output", result);
-    }
-    ComPtr<IAudioCaptureClient> capture;
-    result = client->SetEventHandle(ready.get());
-    if (SUCCEEDED(result)) result = client->GetService(IID_PPV_ARGS(&capture));
-    if (SUCCEEDED(result)) result = client->Start();
-    if (FAILED(result)) return CaptureError("Could not start loopback capture. Try another sound output", result);
-    {
-      const std::lock_guard<std::mutex> lock(mutex_);
-      status_.endpoint = Utf8FromUtf16(active_id.c_str());
-    }
-    bool changed = false;
-    auto next_check = Clock::now();
-    while (true) {
-      const DWORD wait = WaitForMultipleObjects(2, events, FALSE, 250);
-      if (wait == WAIT_OBJECT_0) break;
-      if (wait == WAIT_FAILED) {
-        result = HRESULT_FROM_WIN32(GetLastError());
-        break;
+    if (FAILED(result)) return result;
+    if (use_default && Clock::now() >= next_check) {
+      next_check = Clock::now() + std::chrono::milliseconds(250);
+      ComPtr<IMMDevice> current;
+      std::wstring current_id;
+      if (SUCCEEDED(get_device(current)) && SUCCEEDED(GetId(current.Get(), current_id)) && current_id != active_id) {
+        client->Stop();
+        return S_FALSE;
       }
-      if (wait == WAIT_OBJECT_0 + 1) {
-        UINT32 pending = 0;
-        while (SUCCEEDED(result = capture->GetNextPacketSize(&pending)) && pending &&
-               WaitForSingleObject(stop_, 0) == WAIT_TIMEOUT) {
-          BYTE* data = nullptr;
-          UINT32 count = 0;
-          DWORD packet_flags = 0;
-          result = capture->GetBuffer(&data, &count, &packet_flags, nullptr, nullptr);
-          if (FAILED(result) || result == AUDCLNT_S_BUFFER_EMPTY) break;
-          const auto* pcm = packet_flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : data;
-          Store(pcm, count,
-                (packet_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
-          result = capture->ReleaseBuffer(count);
-          if (FAILED(result)) break;
-        }
-      }
-      if (use_default && (FAILED(result) || Clock::now() >= next_check)) {
-        next_check = Clock::now() + std::chrono::milliseconds(250);
-        ComPtr<IMMDevice> current;
-        std::wstring current_id;
-        const HRESULT current_result = get_device(current);
-        changed = SUCCEEDED(current_result) && SUCCEEDED(GetId(current.Get(), current_id)) &&
-                  current_id != active_id;
-      }
-      if (changed || FAILED(result)) break;
-    }
-    client->Stop();
-    if (changed) {
-      Store(nullptr, 0, true);
-    } else if (FAILED(result)) {
-      return CaptureError("Windows stopped providing audio. Check the sound output and start capture again", result);
-    } else {
-      break;
     }
   }
-  return {};
+  client->Stop();
+  return S_OK;
+}
+
+std::string WasapiCapture::Run(const std::wstring& endpoint_id) {
+  const ComApartment com;
+  if (FAILED(com.result)) return CaptureError("Could not start Windows audio", com.result);
+  DWORD task = 0;
+  const std::unique_ptr<void, decltype(&AvRevertMmThreadCharacteristics)> priority(
+      AvSetMmThreadCharacteristicsW(L"Audio", &task), AvRevertMmThreadCharacteristics);
+  ComPtr<IMMDeviceEnumerator> enumerator;
+  HRESULT result = CreateEnumerator(enumerator);
+  if (FAILED(result)) return CaptureError("Check that the Windows Audio service is running", result);
+
+  // An output that goes away (headphones unplugged, its format changed in Settings) fails here a moment
+  // before Windows names the next one, so what worked once is tried again for a while.
+  bool ever = false;
+  auto give_up = Clock::now();
+  while (true) {
+    bool started = false;
+    const char* problem = "";
+    result = Record(enumerator.Get(), endpoint_id, started, problem);
+    if (result == S_OK) return {};
+    ever = ever || started;
+    if (started) give_up = Clock::now() + std::chrono::seconds(5);
+    if (FAILED(result)) {
+      if (!ever || Clock::now() >= give_up) return CaptureError(problem, result);
+      if (WaitForSingleObject(stop_, 200) == WAIT_OBJECT_0) return {};
+    }
+  }
 }
 
 }  // namespace audio_bridge

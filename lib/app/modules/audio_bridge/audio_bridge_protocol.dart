@@ -1,70 +1,72 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
-
-import 'package:pointycastle/export.dart';
 
 import '../../core/utils/lan_http.dart';
 
-const pcmFrames = 240;
-const pcmBytes = pcmFrames * 4;
-const audioBridgeHeaderBytes = 21;
+/// Audio Bridge's language, inside one TLS connection from the phone to the PC (the phone's end is
+/// `BridgeLink.kt`). The phone says hello (version, token, name), then [phoneAlive] every 2 s and
+/// [phoneLeaves]; the PC answers with messages of a type, a 16-bit length and data.
+abstract final class BridgeWire {
+  static const int version = 2;
 
-/// The pairing token and TLS certificate pin travel out of band with the local address.
+  // PC → phone.
+  static const int accepted = 1; // 16 bytes to come back with (the code is for once), then the PC's name
+  static const int refused = 2; // one of the reasons below
+  static const int sound = 3; // 16-bit little-endian samples, stereo, 48 kHz
+  static const int ping = 4; // nothing plays on the PC
+  static const int ended = 5; // the PC stopped sharing
+  static const int waiting = 6; // the PC asks its user
+
+  static const int declined = 1, oldCode = 2, busy = 3, noSound = 4;
+
+  // Phone → PC, after its hello.
+  static const int phoneAlive = 2, phoneLeaves = 9;
+
+  static Uint8List message(int type, [List<int> data = const []]) => Uint8List(3 + data.length)
+    ..[0] = type
+    ..[1] = data.length >> 8
+    ..[2] = data.length & 0xff
+    ..setRange(3, 3 + data.length, data);
+}
+
+/// What the PC's QR code says: its addresses (the phone tries each: a PC can be on Wi-Fi and cable at once),
+/// the fingerprint of its certificate and a token for one phone.
 class AudioBridgeInvite {
-  const AudioBridgeInvite(this.address, this.port, this.pin, this.token);
+  const AudioBridgeInvite(this.addresses, this.port, this.pin, this.token);
 
-  final String address;
+  final List<String> addresses;
   final int port;
   final Uint8List pin;
   final Uint8List token;
 
+  static const _start = 'toomu';
+
+  /// A code of another Toomu version: one side needs an update.
+  static bool isOtherVersion(String text) =>
+      RegExp('^$_start\\d+\\|').hasMatch(text.trim()) && !text.trim().startsWith('$_start${BridgeWire.version}|');
+
   static AudioBridgeInvite? parse(String text) {
-    if (text.length > 140) return null;
     final fields = text.trim().split('|');
-    if (fields.length != 4 || fields.first != 'toomu1') return null;
-    final host = fields[1].split(':');
-    if (host.length != 2 ||
-        InternetAddress.tryParse(host.first) == null ||
-        !LanHttp.isLocal(host.first)) {
-      return null;
-    }
-    final port = int.tryParse(host.last);
-    if (port == null || port < 1 || port > 65535) return null;
+    if (text.length > 400 || fields.length != 5 || fields.first != '$_start${BridgeWire.version}') return null;
+    final addresses = fields[1].split(',');
+    final port = int.tryParse(fields[2]);
+    if (!addresses.every(LanHttp.isLocal) || port == null || port < 1 || port > 65535) return null;
     try {
-      final pin = base64Url.decode(fields[2]);
-      final token = base64Url.decode(fields[3]);
+      final pin = base64Url.decode(base64.normalize(fields[3]));
+      final token = base64Url.decode(base64.normalize(fields[4]));
       if (pin.length != 32 || token.length != 16) return null;
-      return AudioBridgeInvite(host.first, port, pin, token);
+      return AudioBridgeInvite(addresses, port, pin, token);
     } on FormatException {
       return null;
     }
   }
 
   @override
-  String toString() =>
-      'toomu1|$address:$port|${base64Url.encode(pin)}|${base64Url.encode(token)}';
-}
-
-Uint8List sealAudioBridgePacket({
-  required Uint8List key,
-  required Uint8List session,
-  required int sequence,
-  required Uint8List pcm,
-}) {
-  final packet = Uint8List(audioBridgeHeaderBytes + pcmBytes + 16);
-  final header = Uint8List.sublistView(packet, 0, audioBridgeHeaderBytes);
-  ByteData.sublistView(header)
-    ..setUint8(0, 1)
-    ..setUint8(1, 1)
-    ..setUint32(11, sequence)
-    ..setUint32(15, (sequence * pcmFrames) & 0xffffffff)
-    ..setUint16(19, pcmBytes);
-  header.setRange(3, 11, session);
-  final nonce = Uint8List.sublistView(header, 3, 15);
-  final cipher = GCMBlockCipher(AESEngine())
-    ..init(true, AEADParameters(KeyParameter(key), 128, nonce, header));
-  final sealed = cipher.process(pcm);
-  packet.setRange(audioBridgeHeaderBytes, packet.length, sealed);
-  return packet;
+  String toString() => [
+        '$_start${BridgeWire.version}',
+        addresses.join(','),
+        port,
+        base64Url.encode(pin).replaceAll('=', ''),
+        base64Url.encode(token).replaceAll('=', ''),
+      ].join('|');
 }

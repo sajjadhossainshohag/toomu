@@ -6,263 +6,360 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:basic_utils/basic_utils.dart' show CryptoUtils, X509Utils;
+import 'package:basic_utils/basic_utils.dart' show CryptoUtils, ECPrivateKey, ECPublicKey, X509Utils;
 import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
-import 'package:pointycastle/export.dart' show ECPrivateKey, ECPublicKey;
+import 'package:flutter/foundation.dart';
 
 import '../../core/utils/lan_http.dart';
 import 'audio_bridge_protocol.dart';
 
 final _random = Random.secure();
-Uint8List _randomBytes(int count) =>
-    Uint8List.fromList(List.generate(count, (_) => _random.nextInt(256)));
+Uint8List _randomBytes(int count) => Uint8List.fromList(List.generate(count, (_) => _random.nextInt(256)));
 
+/// A certificate for this sharing only; the phone knows it by the fingerprint in the QR code.
 ({SecurityContext context, Uint8List pin}) createAudioBridgeTlsIdentity() {
   final keys = CryptoUtils.generateEcKeyPair();
   final privateKey = keys.privateKey as ECPrivateKey;
-  final csr = X509Utils.generateEccCsrPem(
-    {'CN': 'Toomu Audio Bridge'},
-    privateKey,
-    keys.publicKey as ECPublicKey,
-  );
-  final cert = X509Utils.generateSelfSignedCertificate(privateKey, csr, 1);
+  final csr = X509Utils.generateEccCsrPem({'CN': 'Toomu Audio Bridge'}, privateKey, keys.publicKey as ECPublicKey);
+  final cert = X509Utils.generateSelfSignedCertificate(privateKey, csr, 3650);
   final der = base64.decode(cert.replaceAll(RegExp(r'-----[^-]+-----|\s'), ''));
   final context = SecurityContext()
     ..minimumTlsProtocolVersion = TlsProtocolVersion.tls1_2
     ..useCertificateChainBytes(utf8.encode(cert))
-    ..usePrivateKeyBytes(
-      utf8.encode(CryptoUtils.encodeEcPrivateKeyToPem(privateKey)),
-    );
+    ..usePrivateKeyBytes(utf8.encode(CryptoUtils.encodeEcPrivateKeyToPem(privateKey)));
   return (context: context, pin: Uint8List.fromList(sha256.convert(der).bytes));
 }
 
-/// Invoked in an isolate so certificate creation, PCM reads, encryption and UDP stay off the UI thread.
-Future<void> runAudioBridgeSender((String, SendPort) args) async {
-  final (address, updates) = args;
-  final commands = ReceivePort();
-  updates.send(commands.sendPort);
-  try {
-    final identity = createAudioBridgeTlsIdentity();
-    final read = DynamicLibrary.executable()
-        .lookupFunction<
-          UintPtr Function(Pointer<Uint8>, UintPtr),
-          int Function(Pointer<Uint8>, int)
-        >('ToomuAudioBridgeRead');
-    final host = InternetAddress(address);
-    final server = await SecureServerSocket.bind(host, 0, identity.context);
-    try {
-      final udp = await RawDatagramSocket.bind(host, 0);
-      try {
-        final sender = _Sender(updates, server, udp, read, identity.pin);
-        try {
-          sender.listen();
-          await for (final command in commands) {
-            if (command == 'close') break;
-            if (command == 'approve') sender.approve();
-            if (command == 'reject') sender.disconnect(reject: true);
-          }
-        } finally {
-          sender.dispose();
-        }
-      } finally {
-        udp.close();
-      }
-    } finally {
-      await server.close();
-    }
-  } catch (_) {
-    updates.send((
-      'error',
-      'Could not start sharing. Check the selected network and Windows sound output.',
-    ));
-  } finally {
-    commands.close();
-    updates.send(('closed', ''));
-  }
+/// What the sender tells the screen.
+enum BridgeEvent {
+  /// Waiting for a phone; the QR code's text, '' while the PC is on no network.
+  code,
+
+  /// The phone with this name asks to listen.
+  asking,
+
+  /// The phone with this name listens now.
+  sharing,
+
+  /// The phone with this name is gone (left, or its network is).
+  left,
+
+  /// It couldn't go on, and why.
+  failed,
 }
 
-class _Sender {
-  _Sender(this.updates, this.server, this.udp, this.read, this.pin);
+/// The PC's side: a small TLS server that asks about a phone holding the current code, then sends it the PC's
+/// sound as it is recorded. The code is for one phone, once; an allowed phone gets its own token to come back
+/// with (a Wi-Fi blip, Reconnect), until the PC stops sharing.
+class AudioBridgeSender {
+  AudioBridgeSender._(this._server, this._pin, this._name, this._read, this._addresses, this._emit, this._approval, this._silence);
 
-  final SendPort updates;
-  final SecureServerSocket server;
-  final RawDatagramSocket udp;
-  final int Function(Pointer<Uint8>, int) read;
-  final Uint8List pin;
-  final bytes = calloc<Uint8>(pcmBytes);
-  Uint8List token = _randomBytes(16);
-  SecureSocket? peer;
-  int port = 0;
-  Timer? timer;
-  Timer? deadline;
-  StreamSubscription<SecureSocket>? listener;
-  DateTime? lastAttempt;
-  bool streaming = false;
+  static Future<AudioBridgeSender> start({
+    required String name,
 
-  void _invite() => updates.send((
-    'ready',
-    AudioBridgeInvite(
-      server.address.address,
-      server.port,
-      pin,
-      token,
-    ).toString(),
-  ));
+    /// The sound recorded since the last call.
+    required Uint8List Function() read,
+    required void Function(BridgeEvent event, String value) emit,
+    Future<List<String>> Function() addresses = LanHttp.ownAddresses,
+    @visibleForTesting Duration approval = const Duration(seconds: 60),
+    @visibleForTesting Duration silence = const Duration(seconds: 8),
+    @visibleForTesting Duration addressCheck = const Duration(seconds: 5),
+  }) async {
+    final identity = createAudioBridgeTlsIdentity();
+    // Every network of the PC: the phone finds out which one it shares.
+    final server = await SecureServerSocket.bind(InternetAddress.anyIPv4, 0, identity.context);
+    final sender = AudioBridgeSender._(server, identity.pin, name, read, addresses, emit, approval, silence);
+    server.listen(sender._accept, onError: (Object _) {}); // a phone with an old code, a port scanner
+    await sender._lookUp();
+    sender._emitCode();
+    sender._watch = Timer.periodic(addressCheck, (_) async {
+      // Connected to Wi-Fi only now, or to another one: the code on the screen follows.
+      if (await sender._lookUp() && sender._phone == null) sender._emitCode();
+    });
+    return sender;
+  }
 
-  void listen() {
-    _invite();
-    listener = server.listen(
-      _accept,
-      onError: (Object error) {
-        if (error is HandshakeException) return;
-        updates.send((
-          'error',
-          'The local sharing connection was interrupted. Start sharing again.',
-        ));
-      },
-    );
+  final SecureServerSocket _server;
+  final Uint8List _pin;
+  final String _name;
+  final Uint8List Function() _read;
+  final Future<List<String>> Function() _addresses;
+  final void Function(BridgeEvent, String) _emit;
+  final Duration _approval, _silence;
+
+  List<String> _own = const [];
+  Uint8List _token = _randomBytes(16);
+  final Set<String> _allowed = {};
+  _Phone? _phone;
+  Timer? _watch, _pump;
+  bool _closed = false;
+
+  @visibleForTesting
+  int get port => _server.port;
+
+  Future<bool> _lookUp() async {
+    // The first few: a PC full of virtual machines would make a code too dense to scan.
+    final now = (await _addresses()).take(4).toList();
+    if (listEquals(now, _own)) return false;
+    _own = now;
+    return true;
+  }
+
+  void _emitCode() {
+    if (_closed) return;
+    _emit(BridgeEvent.code, _own.isEmpty ? '' : AudioBridgeInvite(_own, _server.port, _pin, _token).toString());
   }
 
   void _accept(SecureSocket socket) {
-    final now = DateTime.now();
-    if (peer != null ||
-        !LanHttp.isLocal(socket.remoteAddress.address) ||
-        (lastAttempt != null &&
-            now.difference(lastAttempt!) < const Duration(seconds: 1))) {
-      socket.destroy();
-      return;
-    }
-    lastAttempt = now;
-    peer = socket;
-    unawaited(
-      socket.done.then<void>(
-        (_) {},
-        onError: (Object _) {
-          if (peer == socket) disconnect();
-        },
-      ),
-    );
-    final hello = Uint8List(19);
-    int received = 0;
-    deadline = Timer(const Duration(seconds: 8), disconnect);
+    final remote = socket.remoteAddress;
+    if (_closed || !(remote.isLoopback || LanHttp.isLocal(remote.address))) return socket.destroy();
+    socket.setOption(SocketOption.tcpNoDelay, true);
+    final phone = _Phone(socket)..timer = Timer(_silence, socket.destroy);
+    // Writing to a phone that is gone fails here; its onDone below is what counts.
+    unawaited(socket.done.then<void>((_) {}, onError: (Object _) => _gone(phone)));
     socket.listen(
-      (chunk) {
-        if (peer != socket) return;
-        if (streaming) {
-          if (chunk.length > 16 || chunk.any((byte) => byte != 2)) {
-            disconnect();
-          } else {
-            _heartbeat();
-          }
-          return;
-        }
-        if (chunk.length > hello.length - received) {
-          disconnect();
-          return;
-        }
-        hello.setRange(received, received + chunk.length, chunk);
-        received += chunk.length;
-        if (received != hello.length) return;
-        int mismatch = hello[0] ^ 1;
-        for (int i = 0; i < token.length; i++) {
-          mismatch |= hello[i + 1] ^ token[i];
-        }
-        final proposedPort = ByteData.sublistView(hello).getUint16(17);
-        if (mismatch != 0 || proposedPort == 0) {
-          disconnect(reject: true);
-          return;
-        }
-        port = proposedPort;
-        deadline?.cancel();
-        deadline = Timer(
-          const Duration(seconds: 45),
-          () => disconnect(reject: true),
-        );
-        updates.send(('pair', socket.remoteAddress.address));
-      },
-      onError: (Object _) {
-        if (peer == socket) disconnect();
-      },
-      onDone: () {
-        if (peer == socket) disconnect();
-      },
+      (data) => _hear(phone, data),
+      onError: (Object _) => _gone(phone),
+      onDone: () => _gone(phone),
+      cancelOnError: true,
     );
   }
 
-  void _heartbeat() {
-    deadline?.cancel();
-    deadline = Timer(const Duration(seconds: 8), disconnect);
+  void _hear(_Phone phone, Uint8List data) {
+    if (phone.name == null) {
+      phone.hello.add(data);
+      final hello = phone.hello.toBytes();
+      if (hello.isNotEmpty && hello[0] != BridgeWire.version || hello.length > 300) {
+        return phone.refuse(BridgeWire.oldCode);
+      }
+      if (hello.length < 18 || hello.length < 18 + hello[17]) return;
+      final name = utf8.decode(hello.sublist(18, 18 + hello[17]), allowMalformed: true).trim();
+      phone
+        ..name = name.isEmpty ? phone.socket.remoteAddress.address : name
+        ..token = Uint8List.sublistView(hello, 1, 17);
+      phone.timer?.cancel();
+      return _greet(phone);
+    }
+    if (phone != _phone) return;
+    if (data.contains(BridgeWire.phoneLeaves)) {
+      phone.socket.destroy();
+      _gone(phone);
+    } else if (phone.listening) {
+      _heard(phone);
+    }
+  }
+
+  void _greet(_Phone phone) {
+    final other = _phone;
+    if (_allowed.contains(base64.encode(phone.token))) {
+      if (other != null && !_same(other.token, phone.token)) return phone.refuse(BridgeWire.busy);
+      // Its old connection may not have noticed yet that the Wi-Fi was gone.
+      _pump?.cancel();
+      _phone = phone; // first: ending the other says so at once
+      other?.end();
+      return _listen(phone);
+    }
+    if (!_same(phone.token, _token)) return phone.refuse(BridgeWire.oldCode);
+    if (other != null) return phone.refuse(BridgeWire.busy);
+    _phone = phone;
+    phone.say(BridgeWire.waiting);
+    phone.timer = Timer(_approval, reject);
+    _emit(BridgeEvent.asking, phone.name!);
+  }
+
+  static bool _same(Uint8List a, Uint8List b) {
+    int differ = a.length ^ b.length;
+    for (int i = 0; i < min(a.length, b.length); i++) {
+      differ |= a[i] ^ b[i];
+    }
+    return differ == 0;
   }
 
   void approve() {
-    final socket = peer;
-    if (socket == null || port == 0 || streaming) return;
-    streaming = true;
-    final key = _randomBytes(32);
-    final session = _randomBytes(8);
-    final destination = socket.remoteAddress;
-    socket.add([1, ...key, ...session]);
-    _heartbeat();
-    updates.send(('streaming', destination.address));
-    final clock = Stopwatch()..start();
-    int sequence = 0;
-    timer = Timer.periodic(const Duration(milliseconds: 5), (_) {
-      final due = clock.elapsedMicroseconds ~/ 5000;
-      if (due >= 720000) {
-        disconnect();
-        return;
-      }
-      if (due - sequence > 4) sequence = due - 4;
-      while (sequence < due) {
-        final count = read(bytes, pcmFrames);
-        final pcm = bytes.asTypedList(pcmBytes)
-          ..fillRange(count * 4, pcmBytes, 0);
-        final packet = sealAudioBridgePacket(
-          key: key,
-          session: session,
-          sequence: sequence++,
-          pcm: pcm,
-        );
-        try {
-          udp.send(packet, destination, port);
-        } on SocketException {
-          disconnect();
-          return;
+    final phone = _phone;
+    if (phone == null || phone.listening) return;
+    phone.token = _randomBytes(16);
+    _allowed.add(base64.encode(phone.token));
+    _token = _randomBytes(16);
+    _listen(phone);
+  }
+
+  /// Not this phone: declined, nobody answered, or ([reason]) the PC's sound can't be recorded.
+  void reject([int reason = BridgeWire.declined]) {
+    final phone = _phone;
+    if (phone == null) return;
+    _drop(phone);
+    phone.refuse(reason);
+    if (!phone.listening) _token = _randomBytes(16);
+    _emitCode();
+  }
+
+  void _listen(_Phone phone) {
+    phone
+      ..listening = true
+      ..say(BridgeWire.accepted, [...phone.token, ...utf8.encode(_name)]);
+    _heard(phone);
+    _emit(BridgeEvent.sharing, phone.name!);
+    _read(); // what was recorded before it could be heard
+    var last = Stopwatch()..start();
+    // Sent as it is recorded: the PC's sound card sets the pace, not a clock of ours that would run apart
+    // from it. The phone evens it out (SoundBuffer.kt).
+    _pump = Timer.periodic(const Duration(milliseconds: 5), (_) {
+      final sound = _read();
+      if (sound.isNotEmpty) {
+        for (int at = 0; at < sound.length; at += 32768) {
+          phone.say(BridgeWire.sound, Uint8List.sublistView(sound, at, min(at + 32768, sound.length)));
         }
+        last.reset();
+      } else if (last.elapsedMilliseconds >= 500) {
+        phone.say(BridgeWire.ping);
+        last.reset();
       }
     });
   }
 
-  void disconnect({bool reject = false}) {
-    timer?.cancel();
-    deadline?.cancel();
-    final socket = peer;
-    final used = port != 0;
-    peer = null;
-    port = 0;
-    streaming = false;
-    if (socket != null) {
-      if (reject) {
-        socket.add([0]);
-        unawaited(
-          socket
-              .flush()
-              .timeout(const Duration(seconds: 1))
-              .whenComplete(socket.destroy)
-              .catchError((Object _) {}),
-        );
-      } else {
-        socket.destroy();
-      }
-    }
-    if (used) token = _randomBytes(16);
-    _invite();
+  void _heard(_Phone phone) {
+    phone.timer?.cancel();
+    phone.timer = Timer(_silence, () {
+      phone.socket.destroy();
+      _gone(phone);
+    });
   }
 
-  void dispose() {
-    unawaited(listener?.cancel());
-    disconnect();
-    calloc.free(bytes);
+  void _drop(_Phone phone) {
+    phone.timer?.cancel();
+    _pump?.cancel();
+    _phone = null;
+  }
+
+  void _gone(_Phone phone) {
+    phone.timer?.cancel();
+    if (phone != _phone) return;
+    _drop(phone);
+    if (phone.listening) _emit(BridgeEvent.left, phone.name!);
+    _emitCode();
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _watch?.cancel();
+    final phone = _phone;
+    if (phone != null) {
+      _drop(phone);
+      await phone.farewell(BridgeWire.ended);
+    }
+    await _server.close();
+  }
+}
+
+class _Phone {
+  _Phone(this.socket);
+
+  final SecureSocket socket;
+  final hello = BytesBuilder();
+  String? name;
+  Uint8List token = Uint8List(0);
+  bool listening = false;
+  Timer? timer;
+  bool _over = false;
+
+  void say(int type, [List<int> data = const []]) {
+    if (!_over) socket.add(BridgeWire.message(type, data));
+  }
+
+  void refuse(int reason) => unawaited(farewell(BridgeWire.refused, [reason]));
+
+  /// Its last message, then the connection ends.
+  Future<void> farewell(int type, [List<int> data = const []]) async {
+    say(type, data);
+    _over = true;
+    timer?.cancel();
+    try {
+      await socket.flush().timeout(const Duration(seconds: 1));
+      await socket.close().timeout(const Duration(seconds: 1));
+    } catch (_) {
+      // Gone already.
+    }
+    socket.destroy();
+  }
+
+  void end() {
+    _over = true;
+    timer?.cancel();
+    socket.destroy();
+  }
+}
+
+/// What the screen's side holds of a running sender.
+abstract interface class BridgeSenderHandle {
+  void approve();
+  void reject([int reason]);
+  Future<void> close();
+}
+
+/// An [AudioBridgeSender] on its own isolate, so that a busy screen never makes the sound stutter. The sound
+/// comes from the Windows runner (`windows/runner/audio_bridge`), read directly.
+class IsolateBridgeSender implements BridgeSenderHandle {
+  IsolateBridgeSender._(this._isolate, this._commands, this._events);
+
+  static Future<BridgeSenderHandle> start(String name, void Function(BridgeEvent, String) emit) async {
+    final events = ReceivePort();
+    final commands = Completer<SendPort>();
+    events.listen((message) {
+      if (message is SendPort) {
+        commands.complete(message);
+      } else if (message is (BridgeEvent, String)) {
+        emit(message.$1, message.$2);
+      }
+    });
+    final isolate = await Isolate.spawn(_run, (name, events.sendPort));
+    return IsolateBridgeSender._(isolate, await commands.future, events);
+  }
+
+  final Isolate _isolate;
+  final SendPort _commands;
+  final ReceivePort _events;
+
+  @override
+  void approve() => _commands.send(('approve', 0));
+
+  @override
+  void reject([int reason = BridgeWire.declined]) => _commands.send(('reject', reason));
+
+  @override
+  Future<void> close() async {
+    _commands.send(('close', 0));
+    _events.close();
+    Timer(const Duration(seconds: 4), _isolate.kill); // it ends by itself, unless something hangs
+  }
+
+  static Future<void> _run((String, SendPort) args) async {
+    final (name, events) = args;
+    final commands = ReceivePort();
+    events.send(commands.sendPort);
+    const frames = 4800; // 100 ms, more than ever waits between two reads
+    final memory = calloc<Uint8>(frames * 4);
+    AudioBridgeSender? sender;
+    try {
+      final read = DynamicLibrary.executable()
+          .lookupFunction<UintPtr Function(Pointer<Uint8>, UintPtr), int Function(Pointer<Uint8>, int)>('ToomuAudioBridgeRead');
+      sender = await AudioBridgeSender.start(
+        name: name,
+        read: () => memory.asTypedList(read(memory, frames) * 4),
+        emit: (event, value) => events.send((event, value)),
+      );
+      await for (final (command, reason) in commands.cast<(String, int)>()) {
+        if (command == 'approve') sender.approve();
+        if (command == 'reject') sender.reject(reason);
+        if (command == 'close') break;
+      }
+    } catch (e) {
+      events.send((BridgeEvent.failed, "Sharing couldn't start on this PC ($e)."));
+    }
+    await sender?.close();
+    commands.close();
+    calloc.free(memory);
   }
 }

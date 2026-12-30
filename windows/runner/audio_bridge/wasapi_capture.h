@@ -2,6 +2,7 @@
 #define RUNNER_AUDIO_BRIDGE_WASAPI_CAPTURE_H_
 
 #include <windows.h>
+#include <mmdeviceapi.h>
 
 #include <array>
 #include <cstdint>
@@ -42,6 +43,8 @@ class WasapiCapture {
 
  private:
   std::string Run(const std::wstring& endpoint_id);
+  // Records one output until it is stopped (S_OK), another output becomes the default (S_FALSE) or it fails.
+  HRESULT Record(IMMDeviceEnumerator* enumerator, const std::wstring& endpoint_id, bool& started, const char*& problem);
   void Store(const BYTE* input, size_t count, bool discontinuity);
 
   // Start and RequestStop are called on the runner thread.
@@ -49,8 +52,8 @@ class WasapiCapture {
   std::thread worker_;
   std::mutex mutex_;
   CaptureStatus status_;
-  // Keep the newest 100 ms so a stalled consumer cannot grow latency or memory.
-  std::array<Frame, kSampleRate / 10> frames_{};
+  // Keep the newest 200 ms so a stalled consumer cannot grow latency or memory.
+  std::array<Frame, kSampleRate / 5> frames_{};
   size_t next_ = 0;
   size_t available_ = 0;
 };
