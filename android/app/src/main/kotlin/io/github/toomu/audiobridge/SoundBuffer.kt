@@ -8,7 +8,8 @@ package io.github.toomu.audiobridge
  * [spare] is played off a little faster (0.5 %, not heard), less is built up a little slower. So the phone's
  * and the PC's clocks may differ. The delay a network hiccup leaves (all that was late comes at once) is cut
  * out, one part blending into the other: a video on the PC would otherwise stay out of step with its sound.
- * Running empty means [spare] was too small for this network: it grows.
+ * Running empty means [spare] was too small for this network: it grows. After a calm while less is tried
+ * again, and when that was too little, the next try waits twice as long.
  */
 internal class SoundBuffer {
     companion object {
@@ -28,6 +29,11 @@ internal class SoundBuffer {
         private const val WINDOW = 100
         /** After a gap: what was late has come by then. */
         private const val FIRST_WINDOW = 20
+        /** [spare] grows and shrinks by this. */
+        private const val MORE = 20 * MS
+        /** Steps without a gap before less is tried: 30 s, up to 16 minutes. */
+        private const val CALM = 3000
+        private const val MAX_CALM = 32 * CALM
     }
 
     private val ring = ShortArray(CAPACITY * 2)
@@ -41,6 +47,10 @@ internal class SoundBuffer {
     private var window = FIRST_WINDOW
     private var nudge = 0
     private var cut = 0
+    private var calm = 0
+    private var patience = CALM
+    private var worst = Int.MAX_VALUE
+    private var lowered = false
     private val before = ShortArray(STEP * 2)
 
     val delayMs: Int @Synchronized get() = size / MS
@@ -78,6 +88,11 @@ internal class SoundBuffer {
         size = 0
         restart()
         idle = true
+        // Maybe another network: less is tried soon.
+        calm = 0
+        patience = CALM
+        worst = Int.MAX_VALUE
+        lowered = false
     }
 
     /** The next 10 ms into [out] ([STEP] frames): the PC's sound, or silence while there is none. */
@@ -101,7 +116,7 @@ internal class SoundBuffer {
                 copy(left, out)
                 fade(out, up = false, frames = left)
             }
-            if (!idle) spare = minOf(MAX_SPARE, spare + 20 * MS)
+            if (!idle) ranDry()
             restart()
             return left > 0
         }
@@ -111,7 +126,26 @@ internal class SoundBuffer {
         return true
     }
 
+    private fun ranDry() {
+        spare = minOf(MAX_SPARE, spare + MORE)
+        if (lowered) patience = minOf(MAX_CALM, patience * 2)
+        lowered = false
+        calm = 0
+        worst = Int.MAX_VALUE
+    }
+
     private fun settle() {
+        worst = minOf(worst, lowest)
+        calm += steps
+        if (calm >= patience) {
+            // Even at its worst there was enough left for a step down.
+            if (spare > MIN_SPARE && worst >= 2 * MORE) {
+                spare = maxOf(MIN_SPARE, spare - MORE)
+                lowered = true
+            }
+            calm = 0
+            worst = Int.MAX_VALUE
+        }
         val extra = lowest - spare
         nudge = when {
             extra > JUMP -> { cut = extra; 0 }

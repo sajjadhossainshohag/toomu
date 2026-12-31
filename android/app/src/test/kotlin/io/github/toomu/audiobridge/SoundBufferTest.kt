@@ -142,6 +142,34 @@ class SoundBufferTest {
         assertEquals(0, play(20) { i -> if (i % 100 < 9) 0.0 else if (i % 100 == 9) 100.0 else 10.0 })
     }
 
+    /** Every [every] seconds nothing comes for [stall] ms, then all of it at once. */
+    private fun stalls(seconds: Int, every: Int, stall: Int) = play(seconds) { i ->
+        val at = i % (every * 100)
+        if (at < stall / 10 - 1) 0.0 else if (at == stall / 10 - 1) stall.toDouble() else 10.0
+    }
+
+    @Test
+    fun `one bad minute does not leave the sound late for good`() {
+        play(3) { 10.0 }
+        val before = buffer.spareMs
+        stalls(60, 3, 160)
+        assertTrue("the bad minute asked for more", buffer.spareMs > before)
+        buffer.clear() // and connected again
+        play(1) { 10.0 }
+        assertEquals(0, play(300) { 10.0 })
+        assertEquals(before, buffer.spareMs)
+        assertTrue("${buffer.delayMs} ms late", buffer.delayMs <= before + 20)
+    }
+
+    @Test
+    fun `trying with less delay does not break up a network that needs it`() {
+        stalls(60, 7, 130)
+        assertEquals("stalls every 7 s", 0, stalls(1800, 7, 130))
+        // Rarer than the wait before less is tried: it is tried, fails, and is then left alone for longer.
+        val gaps = stalls(3600, 45, 130)
+        assertTrue("$gaps silent steps in an hour", gaps < 60)
+    }
+
     @Test
     fun `a beep shorter than the buffer is still heard`() {
         send(20 * 48, 9000)

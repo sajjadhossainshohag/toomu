@@ -53,7 +53,7 @@ enum BridgeEvent {
 /// sound as it is recorded. The code is for one phone, once; an allowed phone gets its own token to come back
 /// with (a Wi-Fi blip, Reconnect), until the PC stops sharing.
 class AudioBridgeSender {
-  AudioBridgeSender._(this._server, this._pin, this._name, this._read, this._addresses, this._emit, this._approval, this._silence);
+  AudioBridgeSender._(this._server, this._pin, this._name, this._read, this._addresses, this._emit, this._approval, this._silence, this._pumpEvery);
 
   static Future<AudioBridgeSender> start({
     required String name,
@@ -65,11 +65,12 @@ class AudioBridgeSender {
     @visibleForTesting Duration approval = const Duration(seconds: 60),
     @visibleForTesting Duration silence = const Duration(seconds: 8),
     @visibleForTesting Duration addressCheck = const Duration(seconds: 5),
+    @visibleForTesting Duration pump = const Duration(milliseconds: 5),
   }) async {
     final identity = createAudioBridgeTlsIdentity();
     // Every network of the PC: the phone finds out which one it shares.
     final server = await SecureServerSocket.bind(InternetAddress.anyIPv4, 0, identity.context);
-    final sender = AudioBridgeSender._(server, identity.pin, name, read, addresses, emit, approval, silence);
+    final sender = AudioBridgeSender._(server, identity.pin, name, read, addresses, emit, approval, silence, pump);
     server.listen(sender._accept, onError: (Object _) {}); // a phone with an old code, a port scanner
     await sender._lookUp();
     sender._emitCode();
@@ -86,13 +87,14 @@ class AudioBridgeSender {
   final Uint8List Function() _read;
   final Future<List<String>> Function() _addresses;
   final void Function(BridgeEvent, String) _emit;
-  final Duration _approval, _silence;
+  final Duration _approval, _silence, _pumpEvery;
 
   List<String> _own = const [];
   Uint8List _token = _randomBytes(16);
   final Set<String> _allowed = {};
   _Phone? _phone;
   Timer? _watch, _pump;
+  void Function()? _forward;
   bool _closed = false;
 
   @visibleForTesting
@@ -195,6 +197,10 @@ class AudioBridgeSender {
     _emitCode();
   }
 
+  /// The recorder has something new. Without this it waits for [_pump]'s next turn, and Windows 11 slows a
+  /// program's timers down while its window is minimized.
+  void soundIsReady() => _forward?.call();
+
   void _listen(_Phone phone) {
     phone
       ..listening = true
@@ -205,7 +211,7 @@ class AudioBridgeSender {
     var last = Stopwatch()..start();
     // Sent as it is recorded: the PC's sound card sets the pace, not a clock of ours that would run apart
     // from it. The phone evens it out (SoundBuffer.kt).
-    _pump = Timer.periodic(const Duration(milliseconds: 5), (_) {
+    void forward() {
       final sound = _read();
       if (sound.isNotEmpty) {
         for (int at = 0; at < sound.length; at += 32768) {
@@ -216,7 +222,10 @@ class AudioBridgeSender {
         phone.say(BridgeWire.ping);
         last.reset();
       }
-    });
+    }
+
+    _forward = forward;
+    _pump = Timer.periodic(_pumpEvery, (_) => forward());
   }
 
   void _heard(_Phone phone) {
@@ -230,6 +239,7 @@ class AudioBridgeSender {
   void _drop(_Phone phone) {
     phone.timer?.cancel();
     _pump?.cancel();
+    _forward = null;
     _phone = null;
   }
 
@@ -342,14 +352,24 @@ class IsolateBridgeSender implements BridgeSenderHandle {
     const frames = 4800; // 100 ms, more than ever waits between two reads
     final memory = calloc<Uint8>(frames * 4);
     AudioBridgeSender? sender;
+    void Function()? deaf;
     try {
-      final read = DynamicLibrary.executable()
+      final runner = DynamicLibrary.executable();
+      final read = runner
           .lookupFunction<UintPtr Function(Pointer<Uint8>, UintPtr), int Function(Pointer<Uint8>, int)>('ToomuAudioBridgeRead');
       sender = await AudioBridgeSender.start(
         name: name,
         read: () => memory.asTypedList(read(memory, frames) * 4),
         emit: (event, value) => events.send((event, value)),
       );
+      final listen = runner.lookupFunction<Void Function(Pointer<NativeFunction<Void Function()>>, Bool),
+          void Function(Pointer<NativeFunction<Void Function()>>, bool)>('ToomuAudioBridgeListen');
+      final ready = NativeCallable<Void Function()>.listener(sender.soundIsReady);
+      listen(ready.nativeFunction, true);
+      deaf = () {
+        listen(ready.nativeFunction, false); // the recorder never calls it after this returns
+        ready.close();
+      };
       await for (final (command, reason) in commands.cast<(String, int)>()) {
         if (command == 'approve') sender.approve();
         if (command == 'reject') sender.reject(reason);
@@ -358,6 +378,7 @@ class IsolateBridgeSender implements BridgeSenderHandle {
     } catch (e) {
       events.send((BridgeEvent.failed, "Sharing couldn't start on this PC ($e)."));
     }
+    deaf?.call();
     await sender?.close();
     commands.close();
     calloc.free(memory);

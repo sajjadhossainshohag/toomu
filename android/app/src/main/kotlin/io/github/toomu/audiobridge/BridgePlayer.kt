@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
@@ -15,10 +17,14 @@ import android.os.Looper
 import android.os.Process
 import androidx.core.content.ContextCompat
 
-/** Plays [buffer] on the phone until [stop]; [onEnd] when Android takes the sound away (another app, earbuds out). */
+/**
+ * Plays [buffer] on the phone until [stop]; [onEnd] when Android takes the sound away (another app, earbuds
+ * out), [onDelay] with the milliseconds the sound spends on this phone and whether it goes out by Bluetooth.
+ */
 internal class BridgePlayer(
     private val context: Context,
     private val buffer: SoundBuffer,
+    private val onDelay: (Int, Boolean) -> Unit,
     private val onEnd: (String) -> Unit,
 ) {
     @Volatile var volume = 1f
@@ -93,6 +99,16 @@ internal class BridgePlayer(
             .build()
     }
 
+    /** Android plays it the quick way, in small pieces. */
+    private fun quick(track: AudioTrack) =
+        Build.VERSION.SDK_INT >= 26 && track.performanceMode == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+
+    private fun bluetooth(track: AudioTrack) = when (track.routedDevice?.type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_HEARING_AID,
+        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST -> true
+        else -> false
+    }
+
     /** The phone's own audio clock sets the pace: each write waits until there is room for it. */
     private fun play() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
@@ -103,6 +119,13 @@ internal class BridgePlayer(
             check(track.state == AudioTrack.STATE_INITIALIZED)
             val step = ShortArray(SoundBuffer.STEP * 2)
             var applied = 1f
+            val burst = manager.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull() ?: 0
+            val room = PlaybackRoom(burst, track.bufferSizeInFrames)
+            var given = 0 // the size asked for; Android may round it
+            var written = 0L
+            val meter = DelayMeter()
+            val clock = AudioTimestamp()
+            var wireless = false
             track.play()
             while (!stopped) {
                 val wanted = volume * duck
@@ -110,7 +133,12 @@ internal class BridgePlayer(
                     track.setVolume(wanted)
                     applied = wanted
                 }
-                buffer.read(step)
+                val size = room.next(track.underrunCount, quick(track))
+                if (size != given) {
+                    given = size
+                    track.setBufferSizeInFrames(size)
+                }
+                val sounding = buffer.read(step)
                 var at = 0
                 while (at < step.size && !stopped) {
                     val n = track.write(step, at, step.size - at, AudioTrack.WRITE_BLOCKING)
@@ -120,11 +148,26 @@ internal class BridgePlayer(
                         playing = track
                         track.play()
                         applied = 1f
+                        room.newTrack()
+                        given = 0
+                        written = 0
                         break
                     }
                     check(n >= 0)
                     at += n
+                    written += n / 2
                 }
+                if (!sounding) continue
+                val delay = meter.step(buffer.delayMs) {
+                    val now = bluetooth(track)
+                    if (now != wireless) meter.reset()
+                    wireless = now
+                    val held = if (track.getTimestamp(clock)) {
+                        DelayMeter.held(written, clock.framePosition, clock.nanoTime, System.nanoTime())
+                    } else null
+                    held ?: (given * 1000 / SoundBuffer.RATE)
+                }
+                if (delay != null) onDelay(delay, wireless)
             }
         } catch (_: RuntimeException) {
             end("This phone couldn't play the sound.")

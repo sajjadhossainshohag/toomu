@@ -7,7 +7,15 @@ namespace audio_bridge {
 namespace {
 std::mutex capture_mutex;
 WasapiCapture* active_capture = nullptr;
+
+std::mutex listener_mutex;
+void (*listener)() = nullptr;
+
+void TellListener() {
+  const std::lock_guard<std::mutex> lock(listener_mutex);
+  if (listener) listener();
 }
+}  // namespace
 
 extern "C" __declspec(dllexport) size_t ToomuAudioBridgeRead(Frame* output,
                                                             size_t frames) {
@@ -15,8 +23,20 @@ extern "C" __declspec(dllexport) size_t ToomuAudioBridgeRead(Frame* output,
   return active_capture ? active_capture->ReadFrames(output, frames) : 0;
 }
 
+// |callback| is called from the recording's thread whenever new sound can be read. Once this returned for
+// |on| = false it isn't any more; another callback set meanwhile (sharing again) stays.
+extern "C" __declspec(dllexport) void ToomuAudioBridgeListen(void (*callback)(), bool on) {
+  const std::lock_guard<std::mutex> lock(listener_mutex);
+  if (on) {
+    listener = callback;
+  } else if (listener == callback) {
+    listener = nullptr;
+  }
+}
+
 AudioBridgePlugin::AudioBridgePlugin(flutter::BinaryMessenger* messenger)
-    : channel_(messenger, "toomu/audio_bridge", &flutter::StandardMethodCodec::GetInstance()) {
+    : capture_(&TellListener),
+      channel_(messenger, "toomu/audio_bridge", &flutter::StandardMethodCodec::GetInstance()) {
   {
     const std::lock_guard<std::mutex> lock(capture_mutex);
     active_capture = &capture_;

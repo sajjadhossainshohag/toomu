@@ -31,6 +31,13 @@ struct ComApartment {
   }
 };
 
+struct Event {
+  HANDLE handle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  ~Event() {
+    if (handle) CloseHandle(handle);
+  }
+};
+
 struct Property {
   PROPVARIANT value{};
   ~Property() { PropVariantClear(&value); }
@@ -199,15 +206,26 @@ HRESULT WasapiCapture::Record(IMMDeviceEnumerator* enumerator, const std::wstrin
   format.wBitsPerSample = 16;
   format.nBlockAlign = static_cast<WORD>(sizeof(Frame));
   format.nAvgBytesPerSec = kSampleRate * format.nBlockAlign;
-  // Read every 10 ms instead of on an event: Windows before 10 1703 never signals it for loopback.
   constexpr DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                           AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
   constexpr REFERENCE_TIME buffer = 2000000;  // 200 ms, in 100 ns
+  const Event ready;  // declared first: the client may signal it until it is released
   ComPtr<IAudioClient> client;
   ComPtr<IAudioCaptureClient> capture;
-  result = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
-                            reinterpret_cast<void**>(client.GetAddressOf()));
-  if (SUCCEEDED(result)) result = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, buffer, 0, &format, nullptr);
+  const auto open = [&](bool signalled) {
+    HRESULT opened = device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
+                                      reinterpret_cast<void**>(client.ReleaseAndGetAddressOf()));
+    if (SUCCEEDED(opened)) {
+      opened = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                  flags | (signalled ? AUDCLNT_STREAMFLAGS_EVENTCALLBACK : 0), buffer, 0, &format,
+                                  nullptr);
+    }
+    if (SUCCEEDED(opened) && signalled) opened = client->SetEventHandle(ready.handle);
+    return opened;
+  };
+  // Windows says when there is sound: a wait by the clock is late, more so while the window is minimized.
+  result = ready.handle ? open(true) : E_HANDLE;
+  if (FAILED(result)) result = open(false);
   if (SUCCEEDED(result)) result = client->GetService(IID_PPV_ARGS(&capture));
   if (SUCCEEDED(result)) result = client->Start();
   if (FAILED(result)) return result;
@@ -219,7 +237,13 @@ HRESULT WasapiCapture::Record(IMMDeviceEnumerator* enumerator, const std::wstrin
   problem = "Windows stopped providing sound. Check the sound output, then share again";
 
   auto next_check = Clock::now();
-  while (WaitForSingleObject(stop_, 10) == WAIT_TIMEOUT) {
+  const HANDLE waits[] = {stop_, ready.handle};
+  const DWORD wait_count = ready.handle ? 2 : 1;
+  while (true) {
+    // Looked at every 10 ms anyway: Windows before 10 1703 and some drivers never signal it for loopback.
+    const DWORD woken = WaitForMultipleObjects(wait_count, waits, FALSE, 10);
+    if (woken != WAIT_TIMEOUT && woken != WAIT_OBJECT_0 + 1) break;
+    bool heard = false;
     UINT32 pending = 0;
     while (SUCCEEDED(result = capture->GetNextPacketSize(&pending)) && pending) {
       BYTE* data = nullptr;
@@ -229,10 +253,12 @@ HRESULT WasapiCapture::Record(IMMDeviceEnumerator* enumerator, const std::wstrin
       if (FAILED(result) || result == AUDCLNT_S_BUFFER_EMPTY) break;
       Store(packet_flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : data, count,
             (packet_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
+      heard = true;
       result = capture->ReleaseBuffer(count);
       if (FAILED(result)) break;
     }
     if (FAILED(result)) return result;
+    if (heard) on_sound_();
     if (use_default && Clock::now() >= next_check) {
       next_check = Clock::now() + std::chrono::milliseconds(250);
       ComPtr<IMMDevice> current;

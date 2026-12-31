@@ -71,6 +71,12 @@ class AudioBridgeService extends GetxService {
   // The phone.
   final volume = 1.0.obs;
 
+  /// Milliseconds the sound spends on this phone, once measured; the PC and the network come on top.
+  final delay = RxnInt();
+
+  /// The sound goes out by Bluetooth, which adds its own delay.
+  final bluetooth = false.obs;
+
   /// The PC of before still knows this phone, while it goes on sharing.
   final canReconnect = false.obs;
 
@@ -237,6 +243,8 @@ class AudioBridgeService extends GetxService {
     if ((state['pc'] as String? ?? '').isNotEmpty) other.value = state['pc'] as String;
     quiet.value = state['quiet'] == true;
     volume.value = (state['volume'] as num? ?? volume.value).toDouble();
+    delay.value = state['delay'] as int?;
+    bluetooth.value = state['bluetooth'] == true;
     message.value = state['message'] as String?;
   }
 

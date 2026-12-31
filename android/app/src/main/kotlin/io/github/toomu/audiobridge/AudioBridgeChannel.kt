@@ -51,6 +51,8 @@ internal class AudioBridgeChannel(context: Context, messenger: BinaryMessenger) 
         "canReconnect" to AudioBridge.canReconnect,
         "quiet" to AudioBridge.quiet,
         "volume" to AudioBridge.volume.toDouble(),
+        "delay" to AudioBridge.delay,
+        "bluetooth" to AudioBridge.bluetooth,
     )
 
     /** The screen is gone; the sound isn't (its notification ends it). */

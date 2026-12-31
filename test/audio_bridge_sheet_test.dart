@@ -32,7 +32,7 @@ void main() {
   }
 
   /// Something tells the phone's screen what the native side does.
-  Future<void> phone(WidgetTester tester, String phase, {String pc = 'Desk', String? message, bool quiet = false, bool again = false}) async {
+  Future<void> phone(WidgetTester tester, String phase, {String pc = 'Desk', String? message, bool quiet = false, bool again = false, int? delay, bool bluetooth = false}) async {
     await messenger.handlePlatformMessage(
       'toomu/audio_bridge',
       const StandardMethodCodec().encodeMethodCall(MethodCall('state', {
@@ -42,6 +42,8 @@ void main() {
         'quiet': quiet,
         'canReconnect': again,
         'volume': 1.0,
+        'delay': delay,
+        'bluetooth': bluetooth,
       })),
       (_) {},
     );
@@ -287,6 +289,25 @@ void main() {
       expect(find.text('Scan the code'), findsOneWidget);
     });
 
+    scenario('the phone shows its delay, and that Bluetooth adds to it', (tester) async {
+      start('android');
+      await open(tester);
+      await phone(tester, 'playing');
+      expect(find.textContaining('Delay'), findsNothing, reason: 'not measured yet');
+      await phone(tester, 'playing', delay: 83);
+      expect(find.text('Delay on this phone: about 85 ms'), findsOneWidget);
+      expect(find.textContaining('Bluetooth'), findsNothing);
+      await phone(tester, 'playing', delay: 141, bluetooth: true);
+      expect(find.text('Delay on this phone: about 140 ms'), findsOneWidget);
+      expect(find.textContaining('Bluetooth adds its own delay'), findsOneWidget);
+
+      // Nothing plays, so there is nothing to be late.
+      await phone(tester, 'playing', delay: 83, quiet: true);
+      expect(find.textContaining('Delay on'), findsNothing);
+      await phone(tester, 'reconnecting', delay: 83);
+      expect(find.textContaining('Delay on'), findsNothing);
+    });
+
     scenario('the code counts anywhere in the picture, other codes only say so', (tester) async {
       start('android');
       _camera(messenger);
@@ -332,6 +353,8 @@ void main() {
       senders.last.emit(BridgeEvent.sharing, 'A phone with a really long name that goes on');
       await settle(tester);
       fits('sharing');
+      service.delay.value = 185;
+      service.bluetooth.value = true;
       for (final phase in [BridgePhase.connecting, BridgePhase.playing, BridgePhase.reconnecting, BridgePhase.off]) {
         service.phase.value = phase;
         await tester.pump();

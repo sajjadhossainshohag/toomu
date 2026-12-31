@@ -375,6 +375,7 @@ class AudioBridgeSheet extends StatelessWidget {
     final scale = context.scale;
     final ink = ColorConstants.textOn(context.isDark);
     final lost = service.phase.value == BridgePhase.reconnecting;
+    final sounding = !lost && !service.quiet.value;
     return [
       _card(
         context,
@@ -400,6 +401,18 @@ class AudioBridgeSheet extends StatelessWidget {
         ),
       ),
       _gap(context, 12),
+      if (service.delay.value case final ms? when sounding) ...[
+        _note(context, 'Delay on this phone: about ${(ms / 5).round() * 5} ms', icon: Icons.timer_outlined),
+        _gap(context, 6),
+      ],
+      if (service.bluetooth.value && sounding) ...[
+        _note(
+          context,
+          "Bluetooth adds its own delay. For videos and games, use the phone's speaker or wired earphones.",
+          icon: Icons.bluetooth_rounded,
+        ),
+        _gap(context, 6),
+      ],
       _note(context, 'You can close this or turn the screen off; the sound goes on.'),
       _gap(context, 16),
       OutlinePill(

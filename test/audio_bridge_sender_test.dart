@@ -16,7 +16,7 @@ void main() {
   var recorded = Uint8List(0);
   var networks = ['192.168.1.20'];
 
-  Future<void> share({Duration approval = const Duration(seconds: 20), Duration silence = const Duration(seconds: 8)}) async {
+  Future<void> share({Duration approval = const Duration(seconds: 20), Duration silence = const Duration(seconds: 8), Duration pump = const Duration(milliseconds: 5)}) async {
     pc = await AudioBridgeSender.start(
       name: 'Desk',
       read: () {
@@ -28,6 +28,7 @@ void main() {
       addresses: () async => networks,
       approval: approval,
       silence: silence,
+      pump: pump,
       addressCheck: const Duration(milliseconds: 100),
     );
     addTearDown(pc.close);
@@ -74,6 +75,22 @@ void main() {
     recorded = sound;
     await until(() => phone.sound.length >= sound.length, 'the sound arrives');
     expect(phone.sound.takeBytes(), sound);
+  });
+
+  test("sound isn't held back by the PC's slow timers while Toomu is minimized", () async {
+    await share(pump: const Duration(seconds: 30)); // Windows 11 slows them down; here they never come
+    final phone = await scan();
+    await until(() => events.last.startsWith('asking'), 'asked');
+    pc.soundIsReady(); // nobody listens yet
+    pc.approve();
+    await until(() => phone.accepted, 'accepted');
+    recorded = Uint8List.fromList([1, 2, 3, 4]);
+    pc.soundIsReady();
+    await until(() => phone.sound.isNotEmpty, 'the sound goes out as it is recorded');
+    expect(phone.sound.takeBytes(), [1, 2, 3, 4]);
+    phone.socket.destroy();
+    await until(() => events.contains('left My phone'), 'left');
+    pc.soundIsReady();
   });
 
   test('a PC that plays nothing keeps the phone connected, past an hour too', () async {

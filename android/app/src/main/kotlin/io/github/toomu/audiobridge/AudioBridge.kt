@@ -28,6 +28,12 @@ internal object AudioBridge {
     /** Connected, but nothing plays on the PC. */
     var quiet = false
         private set
+    /** Milliseconds the sound spends on this phone; null until measured. The PC and the network come on top. */
+    var delay: Int? = null
+        private set
+    /** The sound goes to Bluetooth earphones or a speaker, which add a delay of their own. */
+    var bluetooth = false
+        private set
     /** The PC that played last: [reconnect] works while it goes on sharing. */
     val canReconnect get() = phase == Phase.OFF && last != null
     var volume = 1f
@@ -80,6 +86,8 @@ internal object AudioBridge {
         last = if (why == BridgeLink.OLD_CODE || why == BridgeLink.STOPPED) null else link.again ?: last
         player?.stop()
         player = null
+        delay = null
+        bluetooth = false
         message = why
         quiet = false
         show(Phase.OFF)
@@ -111,8 +119,11 @@ internal object AudioBridge {
                 show(Phase.PLAYING)
                 val app = context
                 if (player == null && app != null) {
-                    player = BridgePlayer(app, buffer) { why -> main.post { if (AudioBridge.link === link) stop(why) } }
-                        .also { it.volume = volume; it.start() }
+                    player = BridgePlayer(
+                        app, buffer,
+                        onDelay = { ms, wireless -> post { delay = ms; bluetooth = wireless; listener?.invoke() } },
+                        onEnd = { why -> post { stop(why) } },
+                    ).also { it.volume = volume; it.start() }
                 }
             }
         }
