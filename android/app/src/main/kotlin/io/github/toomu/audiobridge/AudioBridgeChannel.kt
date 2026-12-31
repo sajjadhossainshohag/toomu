@@ -33,6 +33,10 @@ internal class AudioBridgeChannel(context: Context, messenger: BinaryMessenger) 
                     AudioBridge.stop(null)
                     result.success(null)
                 }
+                "talk" -> {
+                    AudioBridge.talk(call.arguments as Boolean)
+                    result.success(null)
+                }
                 "volume" -> {
                     AudioBridge.volume = (call.arguments as Number).toFloat()
                     result.success(null)
@@ -53,6 +57,8 @@ internal class AudioBridgeChannel(context: Context, messenger: BinaryMessenger) 
         "volume" to AudioBridge.volume.toDouble(),
         "delay" to AudioBridge.delay,
         "bluetooth" to AudioBridge.bluetooth,
+        "talking" to AudioBridge.talking,
+        "voice" to AudioBridge.voiceState,
     )
 
     /** The screen is gone; the sound isn't (its notification ends it). */

@@ -21,6 +21,7 @@ void main() {
   final calls = <MethodCall>[];
   final senders = <_Sender>[];
   var status = <String, Object?>{};
+  var cable = false;
   late AudioBridgeService service;
 
   void start(String os) {
@@ -32,7 +33,7 @@ void main() {
   }
 
   /// Something tells the phone's screen what the native side does.
-  Future<void> phone(WidgetTester tester, String phase, {String pc = 'Desk', String? message, bool quiet = false, bool again = false, int? delay, bool bluetooth = false}) async {
+  Future<void> phone(WidgetTester tester, String phase, {String pc = 'Desk', String? message, bool quiet = false, bool again = false, int? delay, bool bluetooth = false, bool talking = false, int? voice}) async {
     await messenger.handlePlatformMessage(
       'toomu/audio_bridge',
       const StandardMethodCodec().encodeMethodCall(MethodCall('state', {
@@ -44,6 +45,8 @@ void main() {
         'volume': 1.0,
         'delay': delay,
         'bluetooth': bluetooth,
+        'talking': talking,
+        'voice': voice,
       })),
       (_) {},
     );
@@ -91,6 +94,7 @@ void main() {
   setUp(() {
     calls.clear();
     senders.clear();
+    cable = false;
     status = {'running': true, 'peak': 0.4, 'error': ''};
     messenger.setMockMethodCallHandler(AudioBridgeService.channel, (call) async {
       calls.add(call);
@@ -99,6 +103,7 @@ void main() {
         return [
           {'id': 'a', 'name': 'Speakers (Realtek)'},
           {'id': 'b', 'name': 'Headphones (USB Audio)'},
+          if (cable) {'id': 'c', 'name': 'CABLE Input (VB-Audio Virtual Cable)'},
         ];
       }
       return null;
@@ -222,13 +227,84 @@ void main() {
 
     scenario('another sound output is taken while the phone listens', (tester) async {
       await shared(tester);
-      await tester.tap(find.text('Windows default'));
+      await tester.tap(find.text('Sound of'));
       await settle(tester);
       await tester.tap(find.text('Headphones (USB Audio)'));
       await settle(tester);
       expect(called().skip(2), ['stopCapture', 'startCapture']);
       expect(calls.lastWhere((c) => c.method == 'startCapture').arguments, 'b');
       expect(senders.last.said, ['approve'], reason: 'the phone stays connected');
+    });
+
+    scenario("the phone's voice goes to the virtual cable, where Discord finds it", (tester) async {
+      cable = true;
+      await shared(tester);
+      expect(find.text('CABLE Input (VB-Audio Virtual Cable)'), findsOneWidget);
+      senders.last.emit(BridgeEvent.voice, 'on');
+      await settle(tester);
+      expect(calls.lastWhere((c) => c.method == 'startVoice').arguments, 'c');
+      expect(find.textContaining('choose CABLE Output as the microphone'), findsOneWidget);
+      expect(find.text('Get VB-CABLE'), findsNothing);
+      senders.last.emit(BridgeEvent.voice, 'off');
+      await settle(tester);
+      expect(called().last, 'stopVoice');
+      expect(find.textContaining('microphone is on'), findsNothing);
+    });
+
+    scenario('without a cable the voice comes out of the speakers, and the phone does not hear itself', (tester) async {
+      await shared(tester);
+      senders.last.emit(BridgeEvent.voice, 'on');
+      status = {'running': true, 'peak': 0.0, 'error': '', 'voiceFailed': false, 'voiceHere': true};
+      await settle(tester);
+      expect(calls.lastWhere((c) => c.method == 'startVoice').arguments, '');
+      expect(senders.last.said, ['approve', 'voice ${BridgeWire.voiceAlone}'], reason: 'told once');
+      expect(find.textContaining('the phone would hear itself'), findsOneWidget);
+      expect(find.text('Get VB-CABLE'), findsOneWidget);
+
+      // The cable was installed: the sheet opened again takes it, while the phone talks.
+      cable = true;
+      await closeSheet(tester);
+      await tester.tap(find.text('open'));
+      status = {...status, 'voiceHere': false};
+      await settle(tester);
+      expect(calls.lastWhere((c) => c.method == 'startVoice').arguments, 'c');
+      expect(senders.last.said.last, 'voice ${BridgeWire.voiceReady}');
+      expect(senders, hasLength(1));
+    });
+
+    scenario("a voice that can't be played turns the phone's microphone off and says why", (tester) async {
+      await shared(tester);
+      senders.last.emit(BridgeEvent.voice, 'on');
+      status = {'running': true, 'peak': 0.2, 'error': '', 'voiceFailed': true, 'voiceHere': false};
+      await settle(tester);
+      expect(senders.last.said, ['approve', 'voice ${BridgeWire.voiceFailed}'], reason: 'told once');
+      expect(find.textContaining("voice couldn't be played"), findsOneWidget);
+      expect(service.phase.value, BridgePhase.sharing, reason: "the PC's sound goes on");
+      senders.last.emit(BridgeEvent.voice, 'off');
+      await settle(tester);
+
+      // Another output for it, picked by hand, stays though a cable turns up.
+      await tester.tap(find.text("Phone's voice on"));
+      await settle(tester);
+      await tester.tap(find.text('Headphones (USB Audio)').last);
+      await settle(tester);
+      cable = true;
+      await service.loadOutputs();
+      status = {...status, 'voiceFailed': false};
+      senders.last.emit(BridgeEvent.voice, 'on');
+      await settle(tester);
+      expect(calls.lastWhere((c) => c.method == 'startVoice').arguments, 'b');
+    });
+
+    scenario('stopping while the phone talks stops its voice too', (tester) async {
+      await shared(tester);
+      senders.last.emit(BridgeEvent.voice, 'on');
+      await settle(tester);
+      await tester.ensureVisible(find.text('Stop sharing'));
+      await tester.tap(find.text('Stop sharing'));
+      await settle(tester);
+      expect(called(), containsAllInOrder(['startVoice', 'stopVoice', 'stopCapture']));
+      expect(service.voiceOn.value, isFalse);
     });
 
     scenario('a PC on no network says what to do', (tester) async {
@@ -308,6 +384,44 @@ void main() {
       expect(find.textContaining('Delay on'), findsNothing);
     });
 
+    scenario('the microphone is on only when the person turns it on, and says so', (tester) async {
+      var granted = false;
+      const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+      messenger.setMockMethodCallHandler(permissions, (call) async => {
+            for (final p in call.arguments as List) p as int: granted ? 1 : 0,
+          });
+      addTearDown(() => messenger.setMockMethodCallHandler(permissions, null));
+      start('android');
+      await open(tester);
+      await phone(tester, 'playing');
+      expect(find.text('Talk to the PC'), findsNothing, reason: "an older Toomu on the PC can't take it");
+      await phone(tester, 'playing', voice: BridgeWire.voiceReady);
+      expect(called(), isNot(contains('talk')));
+
+      await tester.tap(find.text('Talk to the PC'));
+      await settle(tester);
+      expect(called(), isNot(contains('talk')));
+      expect(find.textContaining('Allow the microphone'), findsOneWidget);
+      granted = true;
+      await tester.tap(find.text('Talk to the PC'));
+      await settle(tester);
+      expect(calls.last.method, 'talk');
+      expect(calls.last.arguments, true);
+      expect(find.textContaining('Allow the microphone'), findsNothing);
+
+      await phone(tester, 'playing', voice: BridgeWire.voiceReady, talking: true);
+      expect(find.textContaining('microphone is on'), findsOneWidget);
+      await phone(tester, 'playing', voice: BridgeWire.voiceAlone, talking: true);
+      expect(find.textContaining('Its own sound waits'), findsOneWidget);
+      // Also while the connection is being made again: it can always be turned off.
+      await phone(tester, 'reconnecting', talking: true);
+      await tester.tap(find.text('Talk to the PC'));
+      await settle(tester);
+      expect(calls.last.arguments, false);
+      await phone(tester, 'playing', voice: BridgeWire.voiceFailed, message: "The PC couldn't play your voice.");
+      expect(find.text("The PC couldn't play your voice."), findsOneWidget);
+    });
+
     scenario('the code counts anywhere in the picture, other codes only say so', (tester) async {
       start('android');
       _camera(messenger);
@@ -353,6 +467,10 @@ void main() {
       senders.last.emit(BridgeEvent.sharing, 'A phone with a really long name that goes on');
       await settle(tester);
       fits('sharing');
+      service.voiceOn.value = service.voiceAlone.value = true;
+      await tester.pump();
+      fits('voice');
+      service.canTalk.value = service.talking.value = true;
       service.delay.value = 185;
       service.bluetooth.value = true;
       for (final phase in [BridgePhase.connecting, BridgePhase.playing, BridgePhase.reconnecting, BridgePhase.off]) {
@@ -374,6 +492,8 @@ class _Sender implements BridgeSenderHandle {
   void approve() => said.add('approve');
   @override
   void reject([int reason = BridgeWire.declined]) => said.add('reject $reason');
+  @override
+  void voice(int state) => said.add('voice $state');
   @override
   Future<void> close() async => said.add('close');
 }

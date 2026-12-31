@@ -1,5 +1,7 @@
 #include "wasapi_capture.h"
 
+#include "audio_endpoint.h"
+
 #include <audioclient.h>
 #include <avrt.h>
 #include <mmdeviceapi.h>
@@ -21,46 +23,12 @@
 namespace audio_bridge {
 namespace {
 
-using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
-
-struct ComApartment {
-  HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  ~ComApartment() {
-    if (SUCCEEDED(result)) CoUninitialize();
-  }
-};
-
-struct Event {
-  HANDLE handle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-  ~Event() {
-    if (handle) CloseHandle(handle);
-  }
-};
 
 struct Property {
   PROPVARIANT value{};
   ~Property() { PropVariantClear(&value); }
 };
-
-HRESULT CreateEnumerator(ComPtr<IMMDeviceEnumerator>& enumerator) {
-  return CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
-                          IID_PPV_ARGS(&enumerator));
-}
-
-HRESULT GetId(IMMDevice* device, std::wstring& id) {
-  LPWSTR raw = nullptr;
-  const HRESULT result = device->GetId(&raw);
-  const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owned(raw, CoTaskMemFree);
-  if (SUCCEEDED(result)) id = raw;
-  return result;
-}
-
-std::string CaptureError(const char* message, HRESULT result) {
-  char code[16];
-  std::snprintf(code, sizeof(code), "0x%08lX", static_cast<unsigned long>(result));
-  return std::string(message) + " (" + code + ")";
-}
 
 }  // namespace
 
@@ -104,16 +72,7 @@ HRESULT WasapiCapture::Start(const std::string& endpoint_id) {
     if (status_.running && WaitForSingleObject(stop_, 0) != WAIT_OBJECT_0) return HRESULT_FROM_WIN32(ERROR_BUSY);
   }
   std::wstring id;
-  if (!endpoint_id.empty()) {
-    if (endpoint_id.size() > 4096 || endpoint_id.find('\0') != std::string::npos) return E_INVALIDARG;
-    const int bytes = static_cast<int>(endpoint_id.size());
-    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, endpoint_id.data(), bytes,
-                                           nullptr, 0);
-    if (!length) return E_INVALIDARG;
-    id.resize(static_cast<size_t>(length));
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, endpoint_id.data(), bytes,
-                             id.data(), length)) return E_INVALIDARG;
-  }
+  if (!WideId(endpoint_id, id)) return E_INVALIDARG;
   if (worker_.joinable()) worker_.join();
   if (!stop_) stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!stop_ || !ResetEvent(stop_)) return HRESULT_FROM_WIN32(GetLastError());
@@ -233,6 +192,7 @@ HRESULT WasapiCapture::Record(IMMDeviceEnumerator* enumerator, const std::wstrin
     const std::lock_guard<std::mutex> lock(mutex_);
     status_.endpoint = Utf8FromUtf16(active_id.c_str());
   }
+  const std::string active = Utf8FromUtf16(active_id.c_str());
   started = true;
   problem = "Windows stopped providing sound. Check the sound output, then share again";
 
@@ -244,6 +204,8 @@ HRESULT WasapiCapture::Record(IMMDeviceEnumerator* enumerator, const std::wstrin
     const DWORD woken = WaitForMultipleObjects(wait_count, waits, FALSE, 10);
     if (woken != WAIT_TIMEOUT && woken != WAIT_OBJECT_0 + 1) break;
     bool heard = false;
+    // The phone's voice comes out here: recorded, it would go back to the phone, and round again.
+    const bool ours = own_voice_on_(active);
     UINT32 pending = 0;
     while (SUCCEEDED(result = capture->GetNextPacketSize(&pending)) && pending) {
       BYTE* data = nullptr;
@@ -251,7 +213,7 @@ HRESULT WasapiCapture::Record(IMMDeviceEnumerator* enumerator, const std::wstrin
       DWORD packet_flags = 0;
       result = capture->GetBuffer(&data, &count, &packet_flags, nullptr, nullptr);
       if (FAILED(result) || result == AUDCLNT_S_BUFFER_EMPTY) break;
-      Store(packet_flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : data, count,
+      Store(ours || (packet_flags & AUDCLNT_BUFFERFLAGS_SILENT) ? nullptr : data, count,
             (packet_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0);
       heard = true;
       result = capture->ReleaseBuffer(count);

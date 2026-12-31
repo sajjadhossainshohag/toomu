@@ -46,6 +46,7 @@ class BridgeLinkTest {
             override fun accepted(pc: String) { heard += "accepted $pc" }
             override fun sound(data: ByteArray, length: Int) { heard += "sound $length" }
             override fun quiet() { heard += "quiet" }
+            override fun voice(state: Int) { heard += "voice $state" }
             override fun reconnecting() { heard += "reconnecting" }
             override fun ended(message: String) { heard += message }
         }
@@ -152,6 +153,72 @@ class BridgeLinkTest {
         link!!.close()
         val said = generateSequence { phone.inputStream.read().takeIf { it >= 0 } }.toList()
         assertTrue("said $said", 9 in said)
+    }
+
+    @Test
+    fun `the voice arrives whole between the signs of life, then the PC hears that it is over`() {
+        connect()
+        val phone = accept()
+        phone.allow()
+        phone.say(7, 1)
+        assertEquals("voice 1", next())
+        val said = ByteArray(960) { (it % 7).toByte() } // full of what "alive" and "leaves" look like
+        said[5] = 9
+        Thread { repeat(300) { link!!.talk(said, 960); Thread.sleep(8) }; link!!.silent() }.start()
+        val input = DataInputStream(phone.inputStream)
+        var voices = 0
+        var alive = 0
+        while (true) {
+            when (val type = input.readUnsignedByte()) {
+                2 -> alive++
+                3 -> {
+                    assertEquals(960, input.readUnsignedShort())
+                    assertArrayEquals(said, ByteArray(960).also(input::readFully))
+                    voices++
+                }
+                4 -> break
+                else -> throw AssertionError("byte $type")
+            }
+            if (voices % 100 == 1) phone.say(4) // the PC is still there
+        }
+        assertEquals(300, voices)
+        assertTrue("said it is there $alive times", alive >= 2)
+    }
+
+    @Test
+    fun `a voice without a connection goes nowhere, and is back after a Wi-Fi blip`() {
+        connect()
+        val first = accept()
+        link!!.talk(ByteArray(4), 4) // nobody allowed it yet
+        first.allow()
+        first.close()
+        assertEquals("reconnecting", next())
+        link!!.talk(ByteArray(4), 4)
+        val again = accept(comeBack)
+        again.allow()
+        again.say(4)
+        assertEquals("quiet", next())
+        link!!.talk(byteArrayOf(1, 2, 3, 4), 4)
+        val input = DataInputStream(again.inputStream)
+        while (input.readUnsignedByte() != 3) Unit
+        assertEquals(4, input.readUnsignedShort())
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), ByteArray(4).also(input::readFully))
+    }
+
+    @Test
+    fun `disconnecting ends the connection though the voice is stuck in a dead network`() {
+        connect()
+        val phone = accept()
+        phone.allow()
+        phone.say(4)
+        assertEquals("quiet", next())
+        // Nobody reads at the PC: the network's buffers fill up and the voice waits.
+        val stuck = Thread { repeat(20_000) { link!!.talk(ByteArray(960), 960) } }.apply { start() }
+        Thread.sleep(700)
+        assertTrue("it waits", stuck.isAlive)
+        link!!.close()
+        stuck.join(5000)
+        assertTrue("still waiting", !stuck.isAlive)
     }
 
     private companion object {

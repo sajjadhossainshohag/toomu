@@ -8,6 +8,8 @@ import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSocket
@@ -37,6 +39,8 @@ internal class BridgeLink(
         fun accepted(pc: String)
         fun sound(data: ByteArray, length: Int)
         fun quiet()
+        /** The PC takes this phone's voice: [VOICE_FAILED], [VOICE_READY] or [VOICE_ALONE]. */
+        fun voice(state: Int)
         fun reconnecting()
         /** The end, unless [close] ended it: [message] says why. */
         fun ended(message: String)
@@ -50,8 +54,17 @@ internal class BridgeLink(
         private const val PING = 4
         private const val ENDED = 5
         private const val WAITING = 6
+        private const val VOICE = 7
         private const val PHONE_ALIVE = 2
+        private const val PHONE_TALKS = 3
+        private const val PHONE_SILENT = 4
         private const val PHONE_LEAVES = 9
+
+        const val VOICE_FAILED = 0
+        const val VOICE_READY = 1
+        /** It comes out of the output whose sound this phone plays, which is left out meanwhile. */
+        const val VOICE_ALONE = 2
+
         private const val APPROVAL_WAIT = 70_000
 
         const val UNREACHABLE = "Couldn't reach the PC. Connect this phone to the PC's Wi-Fi, and if Windows " +
@@ -69,6 +82,12 @@ internal class BridgeLink(
 
     @Volatile private var closed = false
     @Volatile private var socket: Socket? = null
+    /** What [socket]'s encryption runs over. */
+    @Volatile private var wire: Socket? = null
+    /** The connection the PC said yes on. */
+    @Volatile private var open: SSLSocket? = null
+    /** One message at a time: the voice, "alive" and the goodbye come from three threads. */
+    private val writing = ReentrantLock()
     private var token = invite.token
     private var accepted = false
 
@@ -111,9 +130,37 @@ internal class BridgeLink(
         val s = socket ?: return
         // Network calls aren't allowed on Android's main thread, where the button is.
         Thread({
-            runCatching { synchronized(s) { s.getOutputStream().write(PHONE_LEAVES) } }
+            // With the Wi-Fi gone the voice can be stuck in there, and closing the encrypted connection would
+            // wait for it too.
+            if (writing.tryLock(500, TimeUnit.MILLISECONDS)) {
+                try {
+                    runCatching { s.getOutputStream().write(PHONE_LEAVES) }
+                } finally {
+                    writing.unlock()
+                }
+            } else {
+                runCatching { wire?.close() }
+            }
             runCatching { s.close() }
         }, "Audio Bridge goodbye").start()
+    }
+
+    /** This phone's voice (48 kHz, mono, 16-bit little-endian); dropped while there is no connection. */
+    fun talk(samples: ByteArray, length: Int) {
+        val message = ByteArray(3 + length)
+        message[0] = PHONE_TALKS.toByte()
+        message[1] = (length shr 8).toByte()
+        message[2] = length.toByte()
+        samples.copyInto(message, 3, 0, length)
+        tell(message)
+    }
+
+    fun silent() = tell(byteArrayOf(PHONE_SILENT.toByte()))
+
+    private fun tell(message: ByteArray) {
+        val s = open ?: return
+        // A connection that broke is found and made again by the thread that reads it.
+        runCatching { writing.withLock { s.outputStream.write(message) } }
     }
 
     private fun finish(message: String) {
@@ -134,6 +181,7 @@ internal class BridgeLink(
             if (closed) break
             val plain = socketFor(address)
             socket = plain
+            wire = plain
             try {
                 plain.connect(InetSocketAddress(address, invite.port), 3000)
                 plain.soTimeout = 6000
@@ -155,7 +203,7 @@ internal class BridgeLink(
     private fun session(heard: () -> Unit) {
         val s = connect()
         val name = phone.toByteArray().let { if (it.size <= 60) it else phone.take(15).toByteArray() }
-        synchronized(s) {
+        writing.withLock {
             s.outputStream.run {
                 write(byteArrayOf(VERSION.toByte()) + token + byteArrayOf(name.size.toByte()) + name)
                 flush()
@@ -181,9 +229,11 @@ internal class BridgeLink(
                         s.soTimeout = silence
                         alive = Thread({ sayAlive(s) }, "Audio Bridge alive").apply { start() }
                         events.accepted(String(data, 16, length - 16))
+                        open = s
                     }
                     SOUND -> events.sound(data, length)
                     PING -> events.quiet()
+                    VOICE -> if (length > 0) events.voice(data[0].toInt())
                     ENDED -> {
                         again = null
                         throw Finished(STOPPED)
@@ -199,6 +249,7 @@ internal class BridgeLink(
                 }
             }
         } finally {
+            open = null
             alive?.interrupt()
         }
     }
@@ -207,7 +258,7 @@ internal class BridgeLink(
     private fun sayAlive(s: SSLSocket) {
         try {
             while (!closed && !s.isClosed) {
-                synchronized(s) { s.outputStream.write(PHONE_ALIVE) }
+                writing.withLock { s.outputStream.write(PHONE_ALIVE) }
                 Thread.sleep(2000)
             }
         } catch (_: IOException) {

@@ -10,9 +10,11 @@ import '../../../core/theme/brand_colors.dart';
 import '../../../core/theme/color_constants.dart';
 import '../../../core/theme/design_metrics.dart';
 import '../../../core/utils/host_os.dart';
+import '../../../core/utils/shell_open.dart';
 import '../../../services/audio_bridge_service.dart';
 import '../../../widgets/app_dialog.dart';
 import '../../../widgets/app_snackbar.dart';
+import '../../../widgets/app_switch.dart';
 import '../../../widgets/gradient_pill.dart';
 import '../../../widgets/option_sheet.dart';
 import '../../../widgets/outline_pill.dart';
@@ -31,7 +33,8 @@ class AudioBridgeSheet extends StatelessWidget {
     final service = AudioBridgeService.to;
     if (HostOs.isWindows) {
       service.onAsking = show;
-      unawaited(service.share()); // the code is what the sheet is opened for
+      // The code is what the sheet is opened for; while it plays, a cable may have been installed since.
+      unawaited(service.active ? service.loadOutputs() : service.share());
     }
     _open = true;
     try {
@@ -238,7 +241,11 @@ class AudioBridgeSheet extends StatelessWidget {
         context,
         icon: Icons.graphic_eq_rounded,
         title: service.other.value,
-        line: service.quiet.value ? 'Connected. Nothing is playing on this PC.' : "Playing this PC's sound",
+        line: service.voiceAlone.value
+            ? "Its voice plays on this PC. The PC's sound waits."
+            : service.quiet.value
+                ? 'Connected. Nothing is playing on this PC.'
+                : "Playing this PC's sound",
         child: Padding(
           padding: EdgeInsets.only(top: 14 * scale),
           child: ClipRRect(
@@ -257,6 +264,8 @@ class AudioBridgeSheet extends StatelessWidget {
       ),
       _gap(context, 8),
       _source(context),
+      _voiceTarget(context),
+      ..._voiceNotes(context),
       _note(context, "You can close this; the sound goes on. Mute this PC if you want it on the phone only."),
       _gap(context, 16),
       OutlinePill(
@@ -271,24 +280,57 @@ class AudioBridgeSheet extends StatelessWidget {
     ];
   }
 
-  Widget _source(BuildContext context) {
+  Widget _source(BuildContext context) =>
+      _output(context, Icons.speaker_rounded, 'Sound of', service.output.value, _pickOutput);
+
+  Widget _voiceTarget(BuildContext context) =>
+      _output(context, Icons.mic_rounded, "Phone's voice on", service.voiceOutput.value, _pickVoiceOutput);
+
+  List<Widget> _voiceNotes(BuildContext context) => [
+        if (service.voiceOn.value) ...[
+          _note(
+            context,
+            service.voiceAlone.value
+                ? "The phone's microphone is on. Its voice comes out of the output you share, so the PC's sound isn't "
+                    'sent meanwhile: the phone would hear itself.'
+                : AudioBridgeService.isCable(service.outputs[service.voiceOutput.value] ?? '')
+                    ? "The phone's microphone is on. In Discord or Zoom, choose CABLE Output as the microphone."
+                    : "The phone's microphone is on.",
+            icon: Icons.mic_rounded,
+          ),
+          if (!service.hasCable) ...[
+            _gap(context, 6),
+            _note(context, 'To talk in Discord or Zoom with it, install VB-CABLE (free) on this PC, then open this again.'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => unawaited(openUrl('https://vb-audio.com/Cable/')),
+                child: const Text('Get VB-CABLE'),
+              ),
+            ),
+          ] else
+            _gap(context, 12),
+        ],
+      ];
+
+  Widget _output(BuildContext context, IconData icon, String title, String picked, VoidCallback onTap) {
     final scale = context.scale;
     final ink = ColorConstants.textOn(context.isDark);
     // Nothing to pick from with one output.
     if (service.outputs.length < 2) return const SizedBox.shrink();
     return InkWell(
-      onTap: _pickOutput,
+      onTap: onTap,
       borderRadius: BorderRadius.circular(12 * scale),
       child: Padding(
         padding: EdgeInsets.symmetric(vertical: 12 * scale),
         child: Row(children: <Widget>[
-          Icon(Icons.speaker_rounded, size: 20 * scale, color: ink.withValues(alpha: 0.6)),
+          Icon(icon, size: 20 * scale, color: ink.withValues(alpha: 0.6)),
           SizedBox(width: 10 * scale),
-          Text('Sound of', style: TextStyle(fontSize: 14 * scale, color: ink)),
+          Text(title, style: TextStyle(fontSize: 14 * scale, color: ink)),
           SizedBox(width: 12 * scale),
           Expanded(
             child: Text(
-              service.outputs[service.output.value] ?? 'Windows default',
+              service.outputs[picked] ?? 'Windows default',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.end,
@@ -311,6 +353,24 @@ class AudioBridgeSheet extends StatelessWidget {
       ],
     );
     if (picked != null) await service.pickOutput(picked);
+  }
+
+  Future<void> _pickVoiceOutput() async {
+    await service.loadOutputs(); // a cable installed just now
+    final picked = await showOptionSheet<String>(
+      title: "Play the phone's voice on",
+      selected: service.voiceOutput.value,
+      options: [
+        const SheetOption(value: '', label: 'Windows default', subtitle: 'Heard in the room, like a loudspeaker'),
+        for (final MapEntry(:key, :value) in service.outputs.entries)
+          SheetOption(
+            value: key,
+            label: value,
+            subtitle: AudioBridgeService.isCable(value) ? 'For Discord, Zoom and games: their microphone is CABLE Output' : null,
+          ),
+      ],
+    );
+    if (picked != null) await service.pickVoiceOutput(picked);
   }
 
   // --------------------------------------------------------------- the phone
@@ -371,12 +431,52 @@ class AudioBridgeSheet extends StatelessWidget {
         OutlinePill(label: 'Cancel', onTap: () => unawaited(service.stop())),
       ];
 
+  Widget _microphone(BuildContext context) {
+    final scale = context.scale;
+    final ink = ColorConstants.textOn(context.isDark);
+    final on = service.talking.value;
+    return Semantics(
+      toggled: on,
+      child: Material(
+        color: ColorConstants.groupOn(context.isDark),
+        borderRadius: BorderRadius.circular(20 * scale),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => unawaited(service.talk(!on)),
+          child: Padding(
+            padding: EdgeInsets.all(14 * scale),
+            child: Row(children: <Widget>[
+              Icon(on ? Icons.mic_rounded : Icons.mic_off_rounded, size: 22 * scale, color: ink.withValues(alpha: 0.7)),
+              SizedBox(width: 12 * scale),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
+                  Text('Talk to the PC',
+                      style: TextStyle(fontSize: 14.5 * scale, fontWeight: FontWeight.w700, color: ink)),
+                  SizedBox(height: 2 * scale),
+                  Text(
+                    on
+                        ? "This phone's microphone is on. With earphones the PC doesn't hear its own sound."
+                        : "Use this phone as the PC's microphone",
+                    style: TextStyle(fontSize: 12.5 * scale, color: ink.withValues(alpha: 0.6)),
+                  ),
+                ]),
+              ),
+              SizedBox(width: 10 * scale),
+              AppSwitch(on: on),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _playing(BuildContext context) {
     final scale = context.scale;
     final ink = ColorConstants.textOn(context.isDark);
     final lost = service.phase.value == BridgePhase.reconnecting;
     final sounding = !lost && !service.quiet.value;
     return [
+      ..._problem(context),
       _card(
         context,
         icon: lost ? Icons.wifi_off_rounded : Icons.headphones_rounded,
@@ -385,7 +485,9 @@ class AudioBridgeSheet extends StatelessWidget {
             ? 'Connection lost, reconnecting…'
             : service.quiet.value
                 ? 'Connected. Nothing is playing on the PC.'
-                : "Playing the PC's sound",
+                : service.voiceAlone.value && service.talking.value
+                    ? 'The PC plays your voice. Its own sound waits.'
+                    : "Playing the PC's sound",
         child: Padding(
           padding: EdgeInsets.only(top: 8 * scale),
           child: Row(children: <Widget>[
@@ -401,6 +503,10 @@ class AudioBridgeSheet extends StatelessWidget {
         ),
       ),
       _gap(context, 12),
+      if (service.canTalk.value || service.talking.value) ...[
+        _microphone(context),
+        _gap(context, 12),
+      ],
       if (service.delay.value case final ms? when sounding) ...[
         _note(context, 'Delay on this phone: about ${(ms / 5).round() * 5} ms', icon: Icons.timer_outlined),
         _gap(context, 6),
@@ -413,7 +519,12 @@ class AudioBridgeSheet extends StatelessWidget {
         ),
         _gap(context, 6),
       ],
-      _note(context, 'You can close this or turn the screen off; the sound goes on.'),
+      _note(
+        context,
+        service.talking.value
+            ? 'You can close this or turn the screen off; the sound and the microphone stay on.'
+            : 'You can close this or turn the screen off; the sound goes on.',
+      ),
       _gap(context, 16),
       OutlinePill(
         label: 'Disconnect',

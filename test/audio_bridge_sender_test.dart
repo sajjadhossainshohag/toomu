@@ -14,6 +14,7 @@ void main() {
   final events = <String>[];
   final phones = <_Phone>[];
   var recorded = Uint8List(0);
+  final spoken = BytesBuilder();
   var networks = ['192.168.1.20'];
 
   Future<void> share({Duration approval = const Duration(seconds: 20), Duration silence = const Duration(seconds: 8), Duration pump = const Duration(milliseconds: 5)}) async {
@@ -24,6 +25,7 @@ void main() {
         recorded = Uint8List(0);
         return now;
       },
+      play: spoken.add,
       emit: (event, value) => events.add(event == BridgeEvent.code && value.isNotEmpty ? value : '${event.name} $value'.trim()),
       addresses: () async => networks,
       approval: approval,
@@ -53,6 +55,7 @@ void main() {
     events.clear();
     networks = ['192.168.1.20'];
     recorded = Uint8List(0);
+    spoken.clear();
   });
   tearDown(() {
     for (final p in phones) {
@@ -75,6 +78,58 @@ void main() {
     recorded = sound;
     await until(() => phone.sound.length >= sound.length, 'the sound arrives');
     expect(phone.sound.takeBytes(), sound);
+  });
+
+  Uint8List talk(List<int> samples) =>
+      Uint8List.fromList([BridgeWire.phoneTalks, samples.length >> 8, samples.length & 0xff, ...samples]);
+
+  test("the phone's voice arrives whole, however the network cuts it up", () async {
+    await share();
+    final phone = await scan();
+    phone.socket.add(talk([7, 7]));
+    await until(() => events.last.startsWith('asking'), 'asked');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(spoken.isEmpty, isTrue, reason: 'nobody allowed it yet');
+    pc.approve();
+    await until(() => phone.heard.contains('7:\x01'), 'the phone may talk');
+
+    // Samples that look like "alive", "leaves" and "silent".
+    final voice = List.generate(960, (i) => [9, 2, 4, 3, 200][i % 5]);
+    final said = [...talk(voice), BridgeWire.phoneAlive, ...talk(voice), ...talk([1, 2])];
+    for (int at = 0; at < said.length; at += 313) {
+      phone.socket.add(said.sublist(at, at + 313 > said.length ? said.length : at + 313));
+      await phone.socket.flush();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await until(() => spoken.length >= 1922, 'the voice');
+    expect(spoken.takeBytes(), [...voice, ...voice, 1, 2]);
+    expect(events.where((e) => e.startsWith('voice')), ['voice on']);
+    expect(events, isNot(contains('left My phone')));
+
+    pc.voice(BridgeWire.voiceAlone);
+    await until(() => phone.heard.contains('7:\x02'), 'told what became of it');
+    phone.socket.add([BridgeWire.phoneSilent, ...talk([5, 6]), BridgeWire.phoneSilent]);
+    await until(() => events.where((e) => e.startsWith('voice')).length == 4, 'off, on and off');
+    expect(events.last, 'voice off');
+  });
+
+  test('a phone that is gone leaves no microphone on', () async {
+    await share();
+    final phone = await scan();
+    await until(() => events.last.startsWith('asking'), 'asked');
+    pc.approve();
+    await until(() => phone.accepted, 'accepted');
+    phone.socket.add(talk([1, 2]));
+    await until(() => events.last == 'voice on', 'on');
+    // Back over another network before the PC noticed.
+    final again = await scan(phone.comeBack);
+    await until(() => again.accepted, 'accepted again');
+    expect(events.where((e) => e.startsWith('voice')), ['voice on', 'voice off']);
+    again.socket.add(talk([3, 4]));
+    await until(() => events.last == 'voice on', 'on again');
+    again.socket.destroy();
+    await until(() => events.contains('left My phone'), 'left');
+    expect(events.where((e) => e.startsWith('voice')).last, 'voice off');
   });
 
   test("sound isn't held back by the PC's slow timers while Toomu is minimized", () async {

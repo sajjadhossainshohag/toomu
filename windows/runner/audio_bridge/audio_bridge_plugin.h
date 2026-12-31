@@ -4,6 +4,7 @@
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 
+#include "voice_player.h"
 #include "wasapi_capture.h"
 
 namespace audio_bridge {
@@ -14,6 +15,7 @@ class AudioBridgePlugin {
   ~AudioBridgePlugin();
 
  private:
+  VoicePlayer voice_;
   WasapiCapture capture_;
   flutter::MethodChannel<flutter::EncodableValue> channel_;
 };

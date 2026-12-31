@@ -7,6 +7,13 @@
     <!-- Optional camera access for scanning Audio Bridge pairing codes. -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+
+    <!-- Audio Bridge: this phone as the PC's microphone, asked for when it is turned on. Web pages in the
+         in-app browser are refused it. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
 
     <!-- Music library -->
@@ -128,11 +135,11 @@
             android:name=".VideoActionReceiver"
             android:exported="false"/>
 
-        <!-- Audio Bridge: the PC's sound on this phone, also with the screen off. -->
+        <!-- Audio Bridge: the PC's sound on this phone and its voice to the PC, also with the screen off. -->
         <service
             android:name=".audiobridge.AudioBridgeService"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback"/>
+            android:foregroundServiceType="mediaPlayback|microphone"/>
 
         <!-- Floating download bubble shown over the YouTube app. -->
         <service

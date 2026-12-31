@@ -34,6 +34,11 @@ internal object AudioBridge {
     /** The sound goes to Bluetooth earphones or a speaker, which add a delay of their own. */
     var bluetooth = false
         private set
+    /** This phone's microphone goes to the PC. */
+    val talking get() = voice != null
+    /** What the PC does with the voice (BridgeLink.VOICE_…); null: it can't take it (an older Toomu). */
+    var voiceState: Int? = null
+        private set
     /** The PC that played last: [reconnect] works while it goes on sharing. */
     val canReconnect get() = phase == Phase.OFF && last != null
     var volume = 1f
@@ -50,6 +55,7 @@ internal object AudioBridge {
     private var link: BridgeLink? = null
     private var last: Invite? = null
     private var player: BridgePlayer? = null
+    private var voice: BridgeVoice? = null
     private val buffer = SoundBuffer()
 
     fun reconnect(app: Context) {
@@ -77,9 +83,37 @@ internal object AudioBridge {
         Thread(link::run, "Audio Bridge link").start()
     }
 
+    /** Turns the microphone on or off; only the person does the first, with Toomu in front of them. */
+    fun talk(on: Boolean) {
+        if (on == talking) return
+        val link = link
+        if (on && (link == null || phase != Phase.PLAYING || voiceState == null)) return
+        if (on) message = null
+        voice?.stop()
+        voice = null
+        if (on) voice = BridgeVoice(link!!) { main.post { if (AudioBridge.link === link) noVoice(MIC_REFUSED) } }
+        // Android lets only a service that says so use the microphone in the background.
+        if (!AudioBridgeService.show() && on) return noVoice(MIC_REFUSED)
+        voice?.start()
+        listener?.invoke()
+    }
+
+    private fun noVoice(why: String) {
+        if (!talking) return
+        talk(false)
+        message = why
+        listener?.invoke()
+    }
+
+    private const val MIC_REFUSED = "The microphone couldn't be used. Another app may have it."
+    private const val PC_REFUSED = "The PC couldn't play your voice. Pick another output for it there."
+
     /** Ends it; [why] is shown to the person, null when it was them. */
     fun stop(why: String?) {
         val link = link ?: return
+        voice?.stop()
+        voice = null
+        voiceState = null
         this.link = null
         link.close()
         // Unreachable just now, or never reached yet: worth another try. Not when the PC said no.
@@ -115,6 +149,7 @@ internal object AudioBridge {
             buffer.clear()
             sounding = null
             post {
+                voiceState = null
                 AudioBridge.pc = pc
                 show(Phase.PLAYING)
                 val app = context
@@ -136,6 +171,12 @@ internal object AudioBridge {
         override fun quiet() {
             buffer.quiet()
             if (sounding != false) sounds(false)
+        }
+
+        override fun voice(state: Int) = post {
+            voiceState = state
+            if (state == BridgeLink.VOICE_FAILED) noVoice(PC_REFUSED)
+            listener?.invoke()
         }
 
         private fun sounds(yes: Boolean) {

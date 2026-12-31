@@ -45,6 +45,9 @@ enum BridgeEvent {
   /// The phone with this name is gone (left, or its network is).
   left,
 
+  /// The phone's microphone was turned 'on' or 'off'.
+  voice,
+
   /// It couldn't go on, and why.
   failed,
 }
@@ -53,7 +56,7 @@ enum BridgeEvent {
 /// sound as it is recorded. The code is for one phone, once; an allowed phone gets its own token to come back
 /// with (a Wi-Fi blip, Reconnect), until the PC stops sharing.
 class AudioBridgeSender {
-  AudioBridgeSender._(this._server, this._pin, this._name, this._read, this._addresses, this._emit, this._approval, this._silence, this._pumpEvery);
+  AudioBridgeSender._(this._server, this._pin, this._name, this._read, this._addresses, this._emit, this._approval, this._silence, this._pumpEvery, this._play);
 
   static Future<AudioBridgeSender> start({
     required String name,
@@ -61,6 +64,8 @@ class AudioBridgeSender {
     /// The sound recorded since the last call.
     required Uint8List Function() read,
     required void Function(BridgeEvent event, String value) emit,
+    /// The phone's voice as it comes in (48 kHz, mono, 16 bit).
+    void Function(Uint8List samples)? play,
     Future<List<String>> Function() addresses = LanHttp.ownAddresses,
     @visibleForTesting Duration approval = const Duration(seconds: 60),
     @visibleForTesting Duration silence = const Duration(seconds: 8),
@@ -70,7 +75,7 @@ class AudioBridgeSender {
     final identity = createAudioBridgeTlsIdentity();
     // Every network of the PC: the phone finds out which one it shares.
     final server = await SecureServerSocket.bind(InternetAddress.anyIPv4, 0, identity.context);
-    final sender = AudioBridgeSender._(server, identity.pin, name, read, addresses, emit, approval, silence, pump);
+    final sender = AudioBridgeSender._(server, identity.pin, name, read, addresses, emit, approval, silence, pump, play);
     server.listen(sender._accept, onError: (Object _) {}); // a phone with an old code, a port scanner
     await sender._lookUp();
     sender._emitCode();
@@ -88,6 +93,7 @@ class AudioBridgeSender {
   final Future<List<String>> Function() _addresses;
   final void Function(BridgeEvent, String) _emit;
   final Duration _approval, _silence, _pumpEvery;
+  final void Function(Uint8List samples)? _play;
 
   List<String> _own = const [];
   Uint8List _token = _randomBytes(16);
@@ -144,12 +150,45 @@ class AudioBridgeSender {
       return _greet(phone);
     }
     if (phone != _phone) return;
-    if (data.contains(BridgeWire.phoneLeaves)) {
-      phone.socket.destroy();
-      _gone(phone);
-    } else if (phone.listening) {
-      _heard(phone);
+    if (phone.listening) _heard(phone);
+    phone.inbox.add(data);
+    final bytes = phone.inbox.takeBytes();
+    int at = 0;
+    while (at < bytes.length) {
+      switch (bytes[at]) {
+        case BridgeWire.phoneLeaves:
+          phone.socket.destroy();
+          return _gone(phone);
+        case BridgeWire.phoneTalks:
+          final from = at + 3;
+          final to = from > bytes.length ? from : from + (bytes[at + 1] << 8 | bytes[at + 2]);
+          if (to > bytes.length) return phone.inbox.add(Uint8List.sublistView(bytes, at)); // the rest is to come
+          if (phone.listening) {
+            if (!phone.talking) {
+              phone.talking = true;
+              _emit(BridgeEvent.voice, 'on');
+            }
+            _play?.call(Uint8List.sublistView(bytes, from, to));
+          }
+          at = to;
+        case BridgeWire.phoneSilent:
+          _hush(phone);
+          at++;
+        default:
+          at++; // it is still there
+      }
     }
+  }
+
+  void _hush(_Phone phone) {
+    if (!phone.talking) return;
+    phone.talking = false;
+    _emit(BridgeEvent.voice, 'off');
+  }
+
+  /// What became of the voice ([BridgeWire.voiceFailed]…), for the phone to show.
+  void voice(int state) {
+    if (_phone case final phone? when phone.listening) phone.say(BridgeWire.voice, [state]);
   }
 
   void _greet(_Phone phone) {
@@ -160,6 +199,7 @@ class AudioBridgeSender {
       _pump?.cancel();
       _phone = phone; // first: ending the other says so at once
       other?.end();
+      if (other != null) _hush(other);
       return _listen(phone);
     }
     if (!_same(phone.token, _token)) return phone.refuse(BridgeWire.oldCode);
@@ -204,7 +244,8 @@ class AudioBridgeSender {
   void _listen(_Phone phone) {
     phone
       ..listening = true
-      ..say(BridgeWire.accepted, [...phone.token, ...utf8.encode(_name)]);
+      ..say(BridgeWire.accepted, [...phone.token, ...utf8.encode(_name)])
+      ..say(BridgeWire.voice, [BridgeWire.voiceReady]);
     _heard(phone);
     _emit(BridgeEvent.sharing, phone.name!);
     _read(); // what was recorded before it could be heard
@@ -237,6 +278,7 @@ class AudioBridgeSender {
   }
 
   void _drop(_Phone phone) {
+    _hush(phone);
     phone.timer?.cancel();
     _pump?.cancel();
     _forward = null;
@@ -268,10 +310,10 @@ class _Phone {
   _Phone(this.socket);
 
   final SecureSocket socket;
-  final hello = BytesBuilder();
+  final hello = BytesBuilder(), inbox = BytesBuilder();
   String? name;
   Uint8List token = Uint8List(0);
-  bool listening = false;
+  bool listening = false, talking = false;
   Timer? timer;
   bool _over = false;
 
@@ -306,6 +348,7 @@ class _Phone {
 abstract interface class BridgeSenderHandle {
   void approve();
   void reject([int reason]);
+  void voice(int state);
   Future<void> close();
 }
 
@@ -339,6 +382,9 @@ class IsolateBridgeSender implements BridgeSenderHandle {
   void reject([int reason = BridgeWire.declined]) => _commands.send(('reject', reason));
 
   @override
+  void voice(int state) => _commands.send(('voice', state));
+
+  @override
   Future<void> close() async {
     _commands.send(('close', 0));
     _events.close();
@@ -351,15 +397,23 @@ class IsolateBridgeSender implements BridgeSenderHandle {
     events.send(commands.sendPort);
     const frames = 4800; // 100 ms, more than ever waits between two reads
     final memory = calloc<Uint8>(frames * 4);
+    const most = 65536; // of the voice at a time: its length has 16 bits
+    final said = calloc<Uint8>(most);
     AudioBridgeSender? sender;
     void Function()? deaf;
     try {
       final runner = DynamicLibrary.executable();
       final read = runner
           .lookupFunction<UintPtr Function(Pointer<Uint8>, UintPtr), int Function(Pointer<Uint8>, int)>('ToomuAudioBridgeRead');
+      final play = runner.lookupFunction<Void Function(Pointer<Uint8>, UintPtr), void Function(Pointer<Uint8>, int)>(
+          'ToomuAudioBridgeVoice');
       sender = await AudioBridgeSender.start(
         name: name,
         read: () => memory.asTypedList(read(memory, frames) * 4),
+        play: (samples) {
+          said.asTypedList(most).setAll(0, samples);
+          play(said, samples.length ~/ 2);
+        },
         emit: (event, value) => events.send((event, value)),
       );
       final listen = runner.lookupFunction<Void Function(Pointer<NativeFunction<Void Function()>>, Bool),
@@ -373,6 +427,7 @@ class IsolateBridgeSender implements BridgeSenderHandle {
       await for (final (command, reason) in commands.cast<(String, int)>()) {
         if (command == 'approve') sender.approve();
         if (command == 'reject') sender.reject(reason);
+        if (command == 'voice') sender.voice(reason);
         if (command == 'close') break;
       }
     } catch (e) {
@@ -381,6 +436,8 @@ class IsolateBridgeSender implements BridgeSenderHandle {
     deaf?.call();
     await sender?.close();
     commands.close();
-    calloc.free(memory);
+    calloc
+      ..free(memory)
+      ..free(said);
   }
 }

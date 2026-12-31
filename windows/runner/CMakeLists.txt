@@ -8,6 +8,7 @@ project(runner LANGUAGES CXX)
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
   "audio_bridge/audio_bridge_plugin.cpp"
+  "audio_bridge/voice_player.cpp"
   "audio_bridge/wasapi_capture.cpp"
   "flutter_window.cpp"
   "main.cpp"

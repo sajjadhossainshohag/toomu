@@ -4,8 +4,8 @@ import 'dart:typed_data';
 import '../../core/utils/lan_http.dart';
 
 /// Audio Bridge's language, inside one TLS connection from the phone to the PC (the phone's end is
-/// `BridgeLink.kt`). The phone says hello (version, token, name), then [phoneAlive] every 2 s and
-/// [phoneLeaves]; the PC answers with messages of a type, a 16-bit length and data.
+/// `BridgeLink.kt`). The phone says hello (version, token, name), then [phoneAlive] every 2 s, its voice
+/// ([phoneTalks] once the PC said [voice], [phoneSilent] at its end) and [phoneLeaves]; the PC answers with messages of a type, a 16-bit length and data.
 abstract final class BridgeWire {
   static const int version = 2;
 
@@ -16,11 +16,20 @@ abstract final class BridgeWire {
   static const int ping = 4; // nothing plays on the PC
   static const int ended = 5; // the PC stopped sharing
   static const int waiting = 6; // the PC asks its user
+  static const int voice = 7; // it takes the phone's voice: one of the voice… below; an older phone ignores it
 
   static const int declined = 1, oldCode = 2, busy = 3, noSound = 4;
 
+  static const int voiceFailed = 0, voiceReady = 1;
+
+  /// The voice comes out of the output that is shared, which is silent for the phone meanwhile: it would hear
+  /// itself, and that again.
+  static const int voiceAlone = 2;
+
   // Phone → PC, after its hello.
   static const int phoneAlive = 2, phoneLeaves = 9;
+  static const int phoneTalks = 3; // a 16-bit length, then 16-bit little-endian samples, mono, 48 kHz
+  static const int phoneSilent = 4;
 
   static Uint8List message(int type, [List<int> data = const []]) => Uint8List(3 + data.length)
     ..[0] = type

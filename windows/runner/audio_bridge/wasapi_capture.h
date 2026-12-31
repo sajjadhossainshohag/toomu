@@ -35,7 +35,9 @@ struct CaptureStatus {
 class WasapiCapture {
  public:
   // |on_sound| is called on the recording's thread when there is something new to read.
-  explicit WasapiCapture(void (*on_sound)()) : on_sound_(on_sound) {}
+  // |own_voice_on| says whether the phone's voice comes out of an output: that one then gives silence.
+  WasapiCapture(void (*on_sound)(), bool (*own_voice_on)(const std::string& endpoint))
+      : on_sound_(on_sound), own_voice_on_(own_voice_on) {}
   ~WasapiCapture();
   static HRESULT ListEndpoints(std::vector<Endpoint>& endpoints);
   HRESULT Start(const std::string& endpoint_id);
@@ -50,6 +52,7 @@ class WasapiCapture {
   void Store(const BYTE* input, size_t count, bool discontinuity);
 
   void (*const on_sound_)();
+  bool (*const own_voice_on_)(const std::string& endpoint);
   // Start and RequestStop are called on the runner thread.
   HANDLE stop_ = nullptr;
   std::thread worker_;

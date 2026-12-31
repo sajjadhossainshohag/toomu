@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../core/utils/host_os.dart';
 import '../modules/audio_bridge/audio_bridge_protocol.dart';
@@ -59,6 +60,18 @@ class AudioBridgeService extends GetxService {
   final output = ''.obs;
   final allowing = false.obs;
 
+  /// The phone's microphone is on.
+  final voiceOn = false.obs;
+
+  /// Where its voice comes out; '' = the output Windows uses.
+  final voiceOutput = ''.obs;
+  bool _voicePicked = false, _voiceFailed = false;
+
+  /// Other programs have what is played here as their microphone.
+  static bool isCable(String name) => RegExp(r'^CABLE(-\w+)? Input\b', caseSensitive: false).hasMatch(name);
+
+  bool get hasCable => outputs.values.any(isCable);
+
   /// Asks the person about a phone when the sheet is closed.
   VoidCallback? onAsking;
 
@@ -77,8 +90,15 @@ class AudioBridgeService extends GetxService {
   /// The sound goes out by Bluetooth, which adds its own delay.
   final bluetooth = false.obs;
 
+  /// The PC can take this phone's voice.
+  final canTalk = false.obs;
+  final talking = false.obs;
+
   /// The PC of before still knows this phone, while it goes on sharing.
   final canReconnect = false.obs;
+
+  /// Both: the voice comes out of the output that is shared, so the PC's sound pauses while the microphone is on.
+  final voiceAlone = false.obs;
 
   bool get active => phase.value != BridgePhase.off;
 
@@ -141,6 +161,10 @@ class AudioBridgeService extends GetxService {
         if (!_recording) unawaited(_record().then((ok) => ok ? null : _sender?.reject(BridgeWire.noSound)));
       case BridgeEvent.left:
         message.value = '$value disconnected.';
+      case BridgeEvent.voice:
+        voiceOn.value = value == 'on';
+        voiceAlone.value = false;
+        unawaited(voiceOn.value ? _startVoice() : channel.invokeMethod<void>('stopVoice'));
       case BridgeEvent.failed:
         unawaited(_end(value));
     }
@@ -167,6 +191,11 @@ class AudioBridgeService extends GetxService {
       final list = await channel.invokeListMethod<Map>('listEndpoints') ?? const [];
       outputs.assignAll({for (final o in list) o['id'] as String: o['name'] as String});
       if (!outputs.containsKey(output.value)) output.value = '';
+      final before = voiceOutput.value;
+      if (!outputs.containsKey(before)) voiceOutput.value = '';
+      // Somebody who installed a cable did it for this.
+      if (!_voicePicked) voiceOutput.value = outputs.keys.where((id) => isCable(outputs[id]!)).firstOrNull ?? '';
+      if (voiceOn.value && voiceOutput.value != before) await _startVoice();
     } catch (_) {
       // The output Windows uses still works.
     }
@@ -178,6 +207,29 @@ class AudioBridgeService extends GetxService {
     if (!_recording) return;
     await _stopRecording();
     if (phase.value == BridgePhase.sharing) await _record();
+  }
+
+  Future<void> pickVoiceOutput(String id) async {
+    _voicePicked = true;
+    if (id == voiceOutput.value && !_voiceFailed) return;
+    voiceOutput.value = id;
+    if (voiceOn.value) await _startVoice();
+  }
+
+  Future<void> _startVoice() async {
+    _voiceFailed = false;
+    message.value = null;
+    try {
+      await channel.invokeMethod<void>('startVoice', voiceOutput.value);
+    } on PlatformException {
+      _noVoice();
+    }
+  }
+
+  void _noVoice() {
+    _voiceFailed = true;
+    message.value = "The phone's voice couldn't be played. Pick another output for it.";
+    _sender?.voice(BridgeWire.voiceFailed); // it turns its microphone off
   }
 
   Future<bool> _record() async {
@@ -206,6 +258,15 @@ class AudioBridgeService extends GetxService {
     level.value = (status['peak'] as double? ?? 0).clamp(0, 1);
     final now = DateTime.now();
     if (level.value > 0.0005) _heardAt = now;
+    if (voiceOn.value && !_voiceFailed) {
+      if (status['voiceFailed'] == true) {
+        _noVoice();
+      } else if (voiceAlone.value != (status['voiceHere'] == true)) {
+        voiceAlone.toggle();
+        _sender?.voice(voiceAlone.value ? BridgeWire.voiceAlone : BridgeWire.voiceReady);
+      }
+    }
+    if (voiceAlone.value) _heardAt = now; // left out, not silent
     quiet.value = now.difference(_heardAt) > const Duration(seconds: 3);
   }
 
@@ -231,6 +292,18 @@ class AudioBridgeService extends GetxService {
 
   Future<void> reconnect() => channel.invokeMethod<void>('reconnect');
 
+  /// The phone's microphone, for the PC.
+  Future<void> talk(bool on) async {
+    if (on) {
+      message.value = null;
+      if (!(await Permission.microphone.request()).isGranted) {
+        message.value = "Allow the microphone for Toomu in the phone's settings, then turn it on again.";
+        return;
+      }
+    }
+    await channel.invokeMethod<void>('talk', on);
+  }
+
   void setVolume(double v) {
     volume.value = v;
     unawaited(channel.invokeMethod<void>('volume', v));
@@ -245,6 +318,9 @@ class AudioBridgeService extends GetxService {
     volume.value = (state['volume'] as num? ?? volume.value).toDouble();
     delay.value = state['delay'] as int?;
     bluetooth.value = state['bluetooth'] == true;
+    canTalk.value = state['voice'] != null;
+    talking.value = state['talking'] == true;
+    voiceAlone.value = state['voice'] == BridgeWire.voiceAlone;
     message.value = state['message'] as String?;
   }
 
@@ -259,6 +335,10 @@ class AudioBridgeService extends GetxService {
     phase.value = BridgePhase.off;
     message.value = why;
     quiet.value = false;
+    if (voiceOn.value) {
+      voiceOn.value = voiceAlone.value = false;
+      await channel.invokeMethod<void>('stopVoice');
+    }
     await _stopRecording();
     await sender?.close();
   }
