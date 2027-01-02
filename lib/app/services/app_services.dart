@@ -50,10 +50,9 @@ abstract class AppServices {
     ]) {
       Get.put(storage.split(GetStorage(box), key), tag: box, permanent: true);
     }
-    for (final box in [StorageService.positionNowBox, StorageService.queueBox]) {
+    for (final box in [StorageService.positionNowBox, StorageService.browserBox]) {
       Get.put(StorageService(GetStorage(box)), tag: box, permanent: true);
     }
-    Get.put(StorageService(GetStorage(StorageService.browserBox)), tag: StorageService.browserBox, permanent: true);
     Get.put(DiagnosticsService().init(), permanent: true); // before anything logs
     if (Platform.isAndroid) await _silenceLeftoverPlayers(); // before any player is made
     Get.put(SettingsService().init(), permanent: true);

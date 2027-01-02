@@ -555,6 +555,7 @@ class VideoSessionService extends GetxService {
         dropped: await mpv.getProperty('frame-drop-count'),
         decoderDropped: await mpv.getProperty('decoder-frame-drop-count'),
         memoryMb: ProcessInfo.currentRss >> 20,
+        memory: Platform.isAndroid ? await DiagnosticsService.memoryNow() : null,
         heat: await DiagnosticsService.heatNow(),
         files: Platform.isAndroid ? (await OpenFiles.count())?.line : null,
         battery: Platform.isAndroid ? _battery.line() : null,
@@ -641,6 +642,7 @@ class VideoSessionService extends GetxService {
     required String dropped,
     required String decoderDropped,
     required int memoryMb,
+    String? memory,
     required String heat,
     String? files,
     String? battery,
@@ -649,7 +651,7 @@ class VideoSessionService extends GetxService {
   }) {
     final decoder = hwdec.isEmpty || hwdec == 'no' ? 'software decoding (CPU)' : 'hardware decoding ($hwdec)';
     return '[Video] after $after: $decoder; frames dropped $dropped (late to the screen), '
-        '$decoderDropped (decoder too slow); app memory $memoryMb MB; phone $heat${files == null ? '' : '; $files'}'
+        '$decoderDropped (decoder too slow); app memory $memoryMb MB${memory == null ? '' : ' ($memory)'}; phone $heat${files == null ? '' : '; $files'}'
         '${battery == null ? '' : '; $battery'}${video == null ? '' : '; $video'}${frames == null ? '' : '; $frames'}';
   }
 

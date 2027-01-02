@@ -118,6 +118,26 @@ class DiagnosticsService extends GetxService {
     }
   }
 
+  /// What the app's memory is made of (Android): [memoryLine].
+  static Future<String?> memoryNow() async {
+    try {
+      return memoryLine(await _channel.invokeMapMethod<String, String>('memory'));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// "java 41, native 180, graphics 96, code 70, other 52 MB" from Android's `Debug.MemoryInfo` (KB), or null.
+  /// Phones showed memory climbing ~1.4 KB with every frame drawn while a video played (600 MB after 48 min at
+  /// 60 fps); mpv alone stays level on a PC, so this tells which part of the app it is.
+  static String? memoryLine(Map<String, String>? stats) {
+    if (stats == null || stats.isEmpty) return null;
+    int mb(List<String> keys) =>
+        (keys.fold<int>(0, (sum, k) => sum + (int.tryParse(stats['summary.$k'] ?? '') ?? 0)) / 1024).round();
+    return 'java ${mb(['java-heap'])}, native ${mb(['native-heap'])}, graphics ${mb(['graphics'])}, '
+        'code ${mb(['code'])}, other ${mb(['stack', 'private-other', 'system'])} MB';
+  }
+
   static Future<String> heatNow() async {
     try {
       return heat(await _channel.invokeMethod<int>('thermal') ?? -1);

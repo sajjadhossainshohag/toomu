@@ -22,7 +22,11 @@ class StorageService extends GetxService {
   /// The video playing now ([VideoResumeRepository.tick]): saved every few seconds, so a file of one entry.
   static const positionNowBox = 'position_now';
   static const dataMeterBox = 'data_meter';
+
+  /// The music player's queue (thousands of songs after "Play all") and, apart from it, the song and second it was
+  /// left at. Both opened after the first frame ([openQueue]).
   static const queueBox = 'queue';
+  static const queuePlaceBox = 'queue_place';
   static const browserBox = 'browser';
 
   /// Browser history: opened when the browser first needs it, not at start-up.
@@ -32,9 +36,25 @@ class StorageService extends GetxService {
         GetStorage.init(),
         // GetStorage rewrites a box's whole file on every write: data written
         // often gets a file of its own instead of rewriting everything else.
-        // downloadsBox: opened after the first frame (AppServices._openDownloads).
-        for (final box in [logsBox, positionsBox, positionNowBox, dataMeterBox, queueBox, browserBox]) GetStorage.init(box),
+        // downloadsBox, queueBox: opened after the first frame (AppServices._openDownloads, openQueue).
+        for (final box in [logsBox, positionsBox, positionNowBox, dataMeterBox, browserBox]) GetStorage.init(box),
       ]);
+
+  /// The music queue's boxes, opened on first use.
+  static Future<({StorageService tracks, StorageService place})> openQueue() async {
+    Future<StorageService> open(String box) async {
+      if (!Get.isRegistered<StorageService>(tag: box)) {
+        await GetStorage.init(box);
+        if (!Get.isRegistered<StorageService>(tag: box)) {
+          Get.put(StorageService(GetStorage(box)), tag: box, permanent: true);
+        }
+      }
+      // <StorageService> spelled out: an async function's return context (FutureOr) would be looked up otherwise.
+      return Get.find<StorageService>(tag: box);
+    }
+
+    return (tracks: await open(queueBox), place: await open(queuePlaceBox));
+  }
 
   final GetStorage _box;
 

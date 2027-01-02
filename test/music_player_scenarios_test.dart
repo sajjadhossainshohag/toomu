@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:get_storage/get_storage.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:toomu/app/data/models/track.dart';
@@ -39,6 +40,7 @@ void main() {
     final name = box ?? 'mp_${n++}';
     if (!Get.isRegistered<StorageService>()) Get.put(StorageService(await tempBox('${name}_main', dir)));
     Get.put(StorageService(await tempBox('${name}_queue', dir)), tag: StorageService.queueBox);
+    Get.put(StorageService(await tempBox('${name}_place', dir)), tag: StorageService.queuePlaceBox);
     final m = Get.put(AudioPlayerService());
     addTearDown(() async {
       await m.player.dispose();
@@ -346,6 +348,97 @@ void main() {
       again.init();
       expect(again.isFavorite(songs[1]), isTrue);
       expect(again.isFavorite(songs[0]), isFalse);
+    });
+  });
+
+  group('the queue kept for the next start', () {
+    StorageService place() => Get.find(tag: StorageService.queuePlaceBox);
+
+    Future<(AudioPlayerService, StorageService)> phoneWith(String box) async {
+      final m = await music(box: box);
+      return (m, StorageService.queue);
+    }
+
+    test('a pause writes where the song is, not the whole queue again', () async {
+      final (m, store) = await phoneWith('kept_a');
+      await m.playTracks(songs, index: 1);
+      await agree(m, 'Kesariya');
+      await until(() => m.playing.value, 'it plays');
+      await m.pause();
+      await until(() => store.read<Map>('audio_queue') != null, 'the queue is saved');
+      final saved = store.read<Map>('audio_queue');
+
+      m.player.play();
+      await until(() => m.playing.value, 'it plays on');
+      native().playedTo(const Duration(seconds: 50));
+      await until(() => m.player.position >= const Duration(seconds: 50), '50 s in');
+      await m.pause();
+      await until(() => '${place().read<Map>('audio_queue_place')?['positionMs']}'.startsWith('50'), 'the place is saved');
+      expect(store.read<Map>('audio_queue'), same(saved), reason: 'thousands of songs were written on every pause');
+    });
+
+    test('the next start goes on with the song and the second it was left at', () async {
+      final folder = Directory('${dir.path}/kept')..createSync();
+      final files = [
+        for (final t in ['One', 'Two', 'Three'])
+          Track(id: t, title: t, uri: 'file://${folder.path}/$t.mp3', path: (File('${folder.path}/$t.mp3')..writeAsStringSync('x')).path),
+      ];
+      final (m, store) = await phoneWith('kept_b');
+      await m.playTracks(files, index: 0);
+      await agree(m, 'One');
+      await until(() => m.playing.value, 'it plays');
+      await m.pause();
+      await until(() => store.read<Map>('audio_queue') != null, 'the queue is saved');
+      await m.next();
+      await agree(m, 'Two');
+      m.player.play();
+      await until(() => m.playing.value, 'it plays');
+      native().playedTo(const Duration(seconds: 30));
+      await until(() => m.player.position >= const Duration(seconds: 30), '30 s in');
+      await m.pause();
+      await until(() => place().read<Map>('audio_queue_place')?['index'] == 1, 'the place is saved');
+
+      final again = await AudioPlayerService.savedQueue(store, place());
+      expect(again!.tracks.map((t) => t.title), ['One', 'Two', 'Three']);
+      expect(again.index, 1);
+      expect(again.position, greaterThanOrEqualTo(const Duration(seconds: 30)));
+
+      // A place left from another queue says nothing about this one.
+      await place().write('audio_queue_place', {'of': -1, 'index': 2, 'positionMs': 99000});
+      expect((await AudioPlayerService.savedQueue(store, place()))!.index, 0);
+      // As saved by the version before: the place is in the queue itself.
+      await store.write('audio_queue', {'tracks': [for (final t in files) t.toJson()], 'index': 2, 'positionMs': 7000});
+      final old = await AudioPlayerService.savedQueue(store, place());
+      expect((old!.index, old.position), (2, const Duration(seconds: 7)));
+    });
+
+    test('another queue, or the same with a song added, is written whole; closing forgets it', () async {
+      final (m, store) = await phoneWith('kept_c');
+      await m.playTracks(songs, index: 0);
+      await agree(m, 'Tum Hi Ho');
+      await until(() => m.playing.value, 'it plays');
+      await m.pause();
+      List<dynamic>? kept() => store.read<Map>('audio_queue')?['tracks'] as List?;
+      await until(() => kept()?.length == 5, 'the queue is saved');
+      await m.addToQueue(album(['Sixth']).single);
+      m.player.play();
+      await until(() => m.playing.value, 'it plays');
+      await m.pause();
+      await until(() => kept()?.length == 6, 'the added song is saved too');
+      await m.close();
+      await until(() => kept() == null && place().read<Map>('audio_queue_place') == null, 'nothing is kept');
+    });
+
+    test('its boxes are opened when first needed, once', () async {
+      addTearDown(Get.reset);
+      final a = await StorageService.openQueue();
+      await a.tracks.write('k', 'songs');
+      await a.place.write('k', 'place');
+      final b = await StorageService.openQueue();
+      expect(b.tracks, same(a.tracks));
+      expect((b.tracks.read<String>('k'), b.place.read<String>('k')), ('songs', 'place'), reason: 'two boxes');
+      await flushBox(GetStorage(StorageService.queueBox));
+      await flushBox(GetStorage(StorageService.queuePlaceBox));
     });
   });
 }

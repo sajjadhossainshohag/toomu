@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
@@ -58,7 +59,15 @@ class AudioPlayerService extends GetxService {
   final List<StreamSubscription<dynamic>> _subs = [];
   StreamSubscription<Duration>? _positionSub;
   AppLifecycleListener? _lifecycle;
-  final _queueStore = StorageService.queue;
+
+  // Opened after the first frame: nothing shows it before, and thousands of songs take a while to read.
+  ({StorageService tracks, StorageService place})? _queueStore;
+  Future<void>? _queueOpening;
+  Future<void> _openQueue() => _queueOpening ??= StorageService.openQueue().then((v) => _queueStore = v);
+
+  /// The songs in the saved queue, and what it was saved as ([_savePlace] belongs to that one).
+  List<Track> _savedTracks = const [];
+  int? _savedAs;
 
   Track? get current {
     final i = currentIndex.value;
@@ -162,34 +171,80 @@ class AudioPlayerService extends GetxService {
     _positionSub = stream.listen(_onPosition);
   }
 
+  /// Every pause saves the song and the second; the songs themselves only when they changed (3000 of them: 854 KB,
+  /// written twice).
   void _saveQueue() {
-    final i = currentIndex.value;
-    if (i == null || queue.isEmpty || !queue.every((t) => t.restorable)) {
-      _queueStore.remove(AppConstants.kAudioQueue);
+    final store = _queueStore;
+    if (store == null) {
+      unawaited(_openQueue().then((_) => _saveQueue()).catchError((Object e) => debugPrint('[Audio] queue not saved: $e')));
       return;
     }
-    _queueStore.write(AppConstants.kAudioQueue, {
-      'tracks': [for (final t in queue) t.toJson()],
-      'index': i,
-      'positionMs': player.position.inMilliseconds,
-    });
+    final i = currentIndex.value;
+    if (i == null || queue.isEmpty || !queue.every((t) => t.restorable)) return _forgetQueue();
+    final place = {'index': i, 'positionMs': player.position.inMilliseconds};
+    if (_savedAs == null || !listEquals(_savedTracks, queue)) {
+      _savedAs = DateTime.now().microsecondsSinceEpoch;
+      _savedTracks = List.of(queue);
+      store.tracks.write(AppConstants.kAudioQueue, {
+        'id': _savedAs,
+        'tracks': [for (final t in queue) t.toJson()],
+        ...place,
+      });
+    }
+    store.place.write(AppConstants.kAudioQueuePlace, {'of': _savedAs, ...place});
+  }
+
+  void _forgetQueue() {
+    _savedAs = null;
+    _savedTracks = const [];
+    final store = _queueStore;
+    if (store == null) return;
+    store.tracks.remove(AppConstants.kAudioQueue);
+    store.place.remove(AppConstants.kAudioQueuePlace);
+  }
+
+  /// The queue saved in [tracks] and [place] with the songs still on the phone, or null.
+  @visibleForTesting
+  static Future<({List<Track> tracks, int index, Duration position, int? savedAs, bool whole})?> savedQueue(
+    StorageService tracks,
+    StorageService place,
+  ) async {
+    final saved = tracks.read<Map>(AppConstants.kAudioQueue);
+    if (saved == null) return null;
+    final songs = [
+      for (final m in saved['tracks'] as List) Track.fromJson(Map<String, dynamic>.from(m as Map)),
+    ];
+    final savedAs = saved['id'] as int?; // none from a version before
+    final at = place.read<Map>(AppConstants.kAudioQueuePlace);
+    final spot = at != null && savedAs != null && at['of'] == savedAs ? at : saved;
+    final present = await Future.wait(songs.map((t) => File(t.path!).exists()));
+    final r = restoredQueue(
+      songs,
+      present,
+      (spot['index'] as num).toInt(),
+      Duration(milliseconds: (spot['positionMs'] as num? ?? 0).toInt()),
+    );
+    if (r == null) return null;
+    return (
+      tracks: r.tracks,
+      index: r.index,
+      position: r.position,
+      savedAs: savedAs,
+      whole: r.tracks.length == songs.length,
+    );
   }
 
   Future<void> _restoreQueue() async {
-    final saved = _queueStore.read<Map>(AppConstants.kAudioQueue);
-    if (saved == null || hasMedia) return;
     try {
-      final tracks = [
-        for (final m in saved['tracks'] as List) Track.fromJson(Map<String, dynamic>.from(m as Map)),
-      ];
-      final present = await Future.wait(tracks.map((t) => File(t.path!).exists()));
-      final restored = restoredQueue(
-        tracks,
-        present,
-        (saved['index'] as num).toInt(),
-        Duration(milliseconds: (saved['positionMs'] as num? ?? 0).toInt()),
-      );
+      await _openQueue();
+      final store = _queueStore!;
+      if (hasMedia) return;
+      final restored = await savedQueue(store.tracks, store.place);
       if (restored == null || hasMedia) return;
+      if (restored.whole && restored.savedAs != null) {
+        _savedAs = restored.savedAs;
+        _savedTracks = restored.tracks;
+      }
       queue.assignAll(restored.tracks);
       await _preparePlatform();
       await player.setAudioSources(
@@ -200,7 +255,7 @@ class AudioPlayerService extends GetxService {
       );
     } catch (e) {
       debugPrint('[Audio] last queue not restored: $e');
-      _queueStore.remove(AppConstants.kAudioQueue);
+      _forgetQueue();
       if (!player.playing) queue.clear();
     }
   }
@@ -276,7 +331,7 @@ class AudioPlayerService extends GetxService {
   /// Mini bar ✕: stops playback, clears the queue and removes the
   /// notification, so the mini bar disappears.
   Future<void> close() async {
-    _queueStore.remove(AppConstants.kAudioQueue);
+    _forgetQueue();
     cancelSleepTimer();
     clearAbRepeat();
     queue.clear();

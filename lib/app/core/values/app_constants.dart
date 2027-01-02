@@ -41,6 +41,7 @@ abstract class AppConstants {
   static const kConnections = 'connections_per_download';
   static const kFavorites = 'favorite_track_ids';
   static const kAudioQueue = 'audio_queue';
+  static const kAudioQueuePlace = 'audio_queue_place';
   static const kEqualizerEnabled = 'eq_enabled';
   static const kEqualizerGains = 'eq_gains';
   static const kSearchHistory = 'yt_search_history';

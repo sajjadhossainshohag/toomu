@@ -18,6 +18,7 @@ void main() {
     await tester.runAsync(() async {
       Get.put(StorageService(await tempBox('${name}_main', dir)));
       Get.put(StorageService(await tempBox('${name}_queue', dir)), tag: StorageService.queueBox);
+      Get.put(StorageService(await tempBox('${name}_place', dir)), tag: StorageService.queuePlaceBox);
       audio = Get.put(AudioPlayerService().init());
     });
     addTearDown(Get.reset);

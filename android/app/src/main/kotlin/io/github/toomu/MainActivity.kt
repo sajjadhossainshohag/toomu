@@ -796,6 +796,14 @@ class MainActivity : AudioServiceFragmentActivity() {
                         ),
                     )
                 }
+                // What the app's memory is made of, in KB, for the video health line. Android adds up every mapping
+                // (tens of ms), so not on the main thread.
+                "memory" -> io.execute {
+                    val stats = runCatching {
+                        android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }.memoryStats
+                    }.getOrNull()
+                    main.post { result.success(stats) }
+                }
                 "thermal" -> {
                     val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
                     result.success(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) pm.currentThermalStatus else -1)

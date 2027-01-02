@@ -22,9 +22,9 @@ Future<void> main() async {
   await StartupTiming.time('storage', () => Future.wait([
     // The app's screens are designed for portrait; the video player rotates
     // itself as needed and restores this when it closes.
-    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
-    StorageService.init(),
-    DeviceProfile.init(),
+    StartupTiming.time('portrait', () => SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp])),
+    StartupTiming.time('boxes', StorageService.init),
+    StartupTiming.time('phone', DeviceProfile.init),
   ]));
   if (DeviceProfile.lowEnd) {
     PaintingBinding.instance.imageCache

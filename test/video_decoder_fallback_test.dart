@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:toomu/app/services/diagnostics_service.dart';
 import 'package:toomu/app/data/models/video_item.dart';
 import 'package:toomu/app/services/settings_service.dart';
 import 'package:toomu/app/services/storage_service.dart';
@@ -96,6 +97,23 @@ void main() {
       VideoSessionService.healthLine(after: '20 s', hwdec: 'no', dropped: '0', decoderDropped: '12', memoryMb: 300, heat: 'normal'),
       contains('software decoding (CPU)'),
     );
+    final parts = DiagnosticsService.memoryLine(const {
+      'summary.java-heap': '41984',
+      'summary.native-heap': '184320',
+      'summary.graphics': '98304',
+      'summary.code': '71680',
+      'summary.stack': '1024',
+      'summary.private-other': '30720',
+      'summary.system': '20480',
+      'summary.total-pss': '448512',
+    });
+    expect(parts, 'java 41, native 180, graphics 96, code 70, other 51 MB');
+    expect(
+      VideoSessionService.healthLine(
+          after: '10 min', hwdec: 'no', dropped: '0', decoderDropped: '0', memoryMb: 460, memory: parts, heat: 'normal'),
+      contains('app memory 460 MB (java 41, native 180, graphics 96, code 70, other 51 MB); phone normal'),
+    );
+    expect(DiagnosticsService.memoryLine(null), isNull);
   });
 
   test('the health line shows the open files, so a movie running out of them shows in Diagnostics', () {
