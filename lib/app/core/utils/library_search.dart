@@ -84,9 +84,10 @@ abstract class LibrarySearch {
   /// Reads files: run it off the UI thread.
   static Map<String, SaidLines> readCues(List<({String id, String path})> videos) {
     final out = <String, SaidLines>{};
+    final sidecarsOf = Subtitles.sidecarLookup();
     for (final v in videos) {
       final cues = <Cue>[];
-      for (final side in Subtitles.sidecarsOf(v.path)) {
+      for (final side in sidecarsOf(v.path)) {
         final lower = side.toLowerCase();
         if (!lower.endsWith('.srt') && !lower.endsWith('.vtt')) continue;
         try {

@@ -38,6 +38,7 @@ class VideoFolderView extends GetView<VideosController> {
                 final videos = folderVideos();
                 return ListView.builder(
                   padding: EdgeInsets.only(bottom: 24 * context.scale),
+                  prototypeItem: VideoTile.prototype,
                   itemCount: videos.length,
                   itemBuilder: (_, i) => VideoTile(
                     video: videos[i],

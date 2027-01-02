@@ -17,6 +17,12 @@ import '../../controllers/music_controller.dart';
 class SongTile extends StatelessWidget {
   const SongTile({required this.track, required this.onTap, this.selection, super.key});
 
+  /// A row as tall as any (Bangla letters are the tallest in large text), for lists that need to know.
+  static final Widget prototype = SongTile(
+    track: const Track(id: '', title: 'Ág আঁ', album: 'Ág আঁ', uri: ''),
+    onTap: () {},
+  );
+
   final Track track;
   final VoidCallback onTap;
   final Selection? selection;

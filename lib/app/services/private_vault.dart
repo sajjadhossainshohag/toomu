@@ -135,12 +135,16 @@ class PrivateVault {
       for (final f in dir.listSync().whereType<File>())
         if (!f.path.endsWith('.part')) File('${dir.path}/${f.uri.pathSegments.last}'),
     ];
+    final sidecarsOf = Subtitles.sidecarLookup();
     final subs = {
       for (final f in all)
-        if (kindOf(f.path) == DownloadKind.video) ...Subtitles.sidecarsOf(f.path),
+        if (kindOf(f.path) == DownloadKind.video) ...sidecarsOf(f.path),
     };
-    return all.where((f) => !subs.contains(f.path)).toList()
-      ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+    final shown = [
+      for (final f in all)
+        if (!subs.contains(f.path)) (file: f, at: f.lastModifiedSync()), // read once each, not in every comparison
+    ]..sort((a, b) => b.at.compareTo(a.at));
+    return [for (final f in shown) f.file];
   }
 
   Future<List<String>> moveManyIn(List<String> paths, Future<void> Function() deleteOriginals) =>

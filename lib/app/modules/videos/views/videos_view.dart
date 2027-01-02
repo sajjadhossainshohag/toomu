@@ -133,6 +133,7 @@ class _AllVideos extends GetView<VideosController> {
         top: 6 * context.scale,
         bottom: 24 * context.scale + context.navInset,
       ),
+      prototypeItem: VideoTile.prototype,
       itemCount: list.length,
       itemBuilder: (_, i) => VideoTile(
         video: list[i],

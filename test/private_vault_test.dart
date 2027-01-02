@@ -6,6 +6,7 @@ import 'package:toomu/app/data/models/download_task.dart';
 import 'package:toomu/app/services/private_vault.dart';
 import 'package:toomu/app/services/storage_service.dart';
 
+import 'support/counted_folders.dart';
 import 'support/temp_storage.dart';
 
 void main() {
@@ -200,5 +201,22 @@ void main() {
     expect(await vault.lockLeft(), PrivateVault.lockWaits[0], reason: 'uptime starts again with the phone');
     up += PrivateVault.lockWaits[0];
     expect(await vault.tryPin('1234'), isTrue);
+  });
+
+  test('opening a private folder with many videos lists it once, not once per video', () {
+    for (var i = 0; i < 40; i++) {
+      File('${vault.dir.path}/Clip $i.mp4')
+        ..writeAsStringSync('x')
+        ..setLastModifiedSync(DateTime(2026, 1, 1, 0, i));
+      File('${vault.dir.path}/Clip $i.en.srt').writeAsStringSync('s');
+    }
+    File('${vault.dir.path}/notes.en.srt').writeAsStringSync('no video of that name');
+    late List<File> files;
+    final listed = foldersListed(() => files = PrivateVault(Directory(vault.dir.path), store).files());
+    expect(listed, lessThanOrEqualTo(2));
+    final names = [for (final f in files) f.uri.pathSegments.last];
+    expect(names, hasLength(41), reason: 'subtitles go with their video');
+    expect(names.where((n) => n.endsWith('.mp4')), [for (var i = 39; i >= 0; i--) 'Clip $i.mp4'], reason: 'newest first');
+    expect(names, contains('notes.en.srt'));
   });
 }

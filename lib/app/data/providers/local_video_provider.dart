@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../../core/utils/host_os.dart';
 import '../models/video_item.dart';
 import 'local_music_provider.dart';
 
@@ -50,15 +51,18 @@ class VideoThumbCache {
 
   static Future<Uint8List?> load(int videoId) {
     final hit = _cache.remove(videoId);
-    if (hit != null) return _cache[videoId] = hit; // refresh LRU position
-    final future = _fetch(videoId);
+    if (hit != null) {
+      libraryPictures.again(('video', videoId));
+      return _cache[videoId] = hit; // refresh LRU position
+    }
+    final future = libraryPictures.run(('video', videoId), () => _fetch(videoId));
     _cache[videoId] = future;
     if (_cache.length > _maxEntries) _cache.remove(_cache.keys.first);
     return future;
   }
 
   static Future<Uint8List?> _fetch(int id) async {
-    if (!Platform.isAndroid) return null;
+    if (!HostOs.isAndroid) return null;
     try {
       return await _channel.invokeMethod<Uint8List>('videoThumb', {'id': id, 'size': 320});
     } on PlatformException {

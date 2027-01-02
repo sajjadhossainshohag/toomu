@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:toomu/app/core/utils/library_search.dart';
 import 'package:toomu/app/data/models/download_task.dart';
 
+import 'support/counted_folders.dart';
+
 /// Downloads search: titles and channels, and the words said in downloaded videos (their subtitles).
 void main() {
   DownloadTask task(String id, String title, {String author = '', DownloadStatus status = DownloadStatus.completed}) =>
@@ -86,5 +88,21 @@ void main() {
     ]);
     expect(cues.keys, ['s']);
     expect(cues['s']!.cues.single.text, 'secret ingredient');
+  });
+
+  test('reading the subtitles of many downloads lists their folder once, not once per video', () async {
+    final dir = await Directory.systemTemp.createTemp('toomu_lib_');
+    addTearDown(() => dir.delete(recursive: true));
+    for (var i = 0; i < 40; i++) {
+      File('${dir.path}/Show $i.mp4').writeAsStringSync('x');
+      File('${dir.path}/Show $i.en.srt').writeAsStringSync('1\n00:00:09,000 --> 00:00:10,000\nline $i\n');
+    }
+    late Map<String, SaidLines> cues;
+    final listed = foldersListed(
+      () => cues = LibrarySearch.readCues([for (var i = 0; i < 40; i++) (id: '$i', path: '${dir.path}/Show $i.mp4')]),
+    );
+    expect(listed, 1);
+    expect(cues, hasLength(40));
+    expect(cues['7']!.cues.single.text, 'line 7');
   });
 }

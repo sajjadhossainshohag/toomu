@@ -65,26 +65,29 @@ class _HistoryPageState extends State<HistoryPage> {
                     message: _query.value.isEmpty ? 'Pages you visit show up here.' : 'Try other words.',
                   );
                 }
-                // Built as they scroll into view: up to 3000 visits, each
-                // with a site icon to fetch.
-                final rows = <Object>[
-                  for (final g in store.history.byDay(visits, DateTime.now())) ...[g.label, ...g.visits],
-                ];
-                return ListView.builder(
-                  padding: EdgeInsets.only(bottom: 24 * context.scale),
-                  itemCount: rows.length,
-                  itemBuilder: (_, i) {
-                    final row = rows[i];
-                    if (row is String) return PageListLabel(row);
-                    final v = row as PageVisit;
-                    return PageRow(
-                      key: ObjectKey(v),
-                      visit: v,
-                      trailing: _time(v.at),
-                      onTap: () => _open(v.url),
-                      onRemove: () => store.removeVisit(v),
-                    );
-                  },
+                // Built as they scroll into view: up to 3000 visits, each with a site icon to fetch. All as tall as
+                // the prototype, so a jump (Windows' scrollbar) doesn't build and fetch all those on the way.
+                return CustomScrollView(
+                  slivers: <Widget>[
+                    for (final day in store.history.byDay(visits, DateTime.now())) ...<Widget>[
+                      SliverToBoxAdapter(child: PageListLabel(day.label)),
+                      SliverPrototypeExtentList.builder(
+                        prototypeItem: ExcludeSemantics(child: PageRow.prototype),
+                        itemCount: day.visits.length,
+                        itemBuilder: (_, i) {
+                          final v = day.visits[i];
+                          return PageRow(
+                            key: ObjectKey(v),
+                            visit: v,
+                            trailing: _time(v.at),
+                            onTap: () => _open(v.url),
+                            onRemove: () => store.removeVisit(v),
+                          );
+                        },
+                      ),
+                    ],
+                    SliverPadding(padding: EdgeInsets.only(bottom: 24 * context.scale)),
+                  ],
                 );
               }),
             ),
@@ -203,6 +206,14 @@ class PageListLabel extends StatelessWidget {
 /// One page in History or Bookmarks: its icon, title and site.
 class PageRow extends StatelessWidget {
   const PageRow({required this.visit, required this.onTap, required this.onRemove, this.trailing, super.key});
+
+  /// A row as tall as any (Bangla letters are the tallest in large text), for lists that need to know.
+  static final Widget prototype = PageRow(
+    visit: PageVisit(url: 'about:blank', title: 'Ág আঁ', at: DateTime(2000)),
+    onTap: () {},
+    onRemove: () {},
+    trailing: '00:00',
+  );
 
   final PageVisit visit;
   final VoidCallback onTap;

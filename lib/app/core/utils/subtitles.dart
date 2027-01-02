@@ -69,28 +69,42 @@ abstract class Subtitles {
     return _exts.contains(ext) ? ext : 'vtt';
   }
 
-  static List<String> sidecarsOf(String video) {
-    final base = _base(video);
-    final cut = _lastSeparator(base);
-    final dir = cut < 0 ? '.' : base.substring(0, cut);
-    final sep = cut < 0 ? '/' : base[cut];
-    final prefix = '${base.substring(cut + 1)}.';
-    try {
-      return [
-        for (final f in Directory(dir).listSync().whereType<File>())
-          if (f.uri.pathSegments.last case final name when _isSidecar(name, prefix)) cut < 0 ? name : '$dir$sep$name',
-      ]..sort();
-    } on FileSystemException {
-      return const [];
-    }
+  /// The subtitle files beside [video] ("Clip.mp4": "Clip.srt", "Clip.en.srt").
+  static List<String> sidecarsOf(String video) => sidecarLookup()(video);
+
+  /// [sidecarsOf] for many videos: each folder is listed once, on its first video.
+  static List<String> Function(String video) sidecarLookup() {
+    final folders = <String, Map<String, List<String>>>{};
+    return (video) {
+      final base = _base(video);
+      final cut = _lastSeparator(base);
+      final dir = cut < 0 ? '.' : base.substring(0, cut);
+      final sep = cut < 0 ? '/' : base[cut];
+      final names = (folders[dir] ??= _sidecarsIn(dir))[base.substring(cut + 1)] ?? const <String>[];
+      return [for (final name in names) cut < 0 ? name : '$dir$sep$name'];
+    };
   }
 
-  static bool _isSidecar(String name, String prefix) {
-    if (!name.startsWith(prefix)) return false;
-    final rest = name.substring(prefix.length);
-    final dot = rest.lastIndexOf('.');
-    final ext = rest.substring(dot + 1).toLowerCase();
-    return _exts.contains(ext) && (dot == -1 || _lang.hasMatch(rest.substring(0, dot)));
+  /// The subtitle files of [dir], sorted, by the name (without its ending) of the video they go with.
+  static Map<String, List<String>> _sidecarsIn(String dir) {
+    final List<String> names;
+    try {
+      names = [for (final f in Directory(dir).listSync().whereType<File>()) f.uri.pathSegments.last]..sort();
+    } on FileSystemException {
+      return const {};
+    }
+    final out = <String, List<String>>{};
+    for (final name in names) {
+      final dot = name.lastIndexOf('.');
+      if (dot < 0 || !_exts.contains(name.substring(dot + 1).toLowerCase())) continue;
+      final stem = name.substring(0, dot);
+      (out[stem] ??= []).add(name);
+      final langDot = stem.lastIndexOf('.');
+      if (langDot >= 0 && _lang.hasMatch(stem.substring(langDot + 1))) {
+        (out[stem.substring(0, langDot)] ??= []).add(name);
+      }
+    }
+    return out;
   }
 
   static String _base(String path) {

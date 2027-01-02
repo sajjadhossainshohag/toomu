@@ -11,6 +11,7 @@ import '../../../widgets/app_header.dart';
 import '../../../widgets/app_search_field.dart';
 import '../../../widgets/empty_state.dart';
 import '../../../widgets/gradient_pill.dart';
+import '../../../widgets/long_list.dart';
 import '../../../widgets/option_sheet.dart';
 import '../../../widgets/outline_pill.dart';
 import '../../../widgets/segmented_tabs.dart';
@@ -168,42 +169,36 @@ class _SongList extends GetView<MusicController> {
             : 'Downloaded audio and music on your device will show up here.',
       );
     }
-    return ListView.builder(
+    return LongList(
       padding: EdgeInsets.only(top: 12 * scale, bottom: 24 * scale + context.navInset),
-      itemCount: tracks.length + 1,
+      header: Padding(
+        padding: EdgeInsets.fromLTRB(16 * scale, 4 * scale, 16 * scale, 10 * scale),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: GradientPill(
+                label: 'Shuffle',
+                icon: Icons.shuffle_rounded,
+                height: 44,
+                onTap: () => controller.shuffleAll(tracks),
+              ),
+            ),
+            SizedBox(width: 12 * scale),
+            Expanded(
+              child: OutlinePill(
+                label: 'Play all',
+                icon: Icons.play_arrow_rounded,
+                height: 44,
+                onTap: () => controller.playAll(tracks),
+              ),
+            ),
+          ],
+        ),
+      ),
+      prototype: SongTile.prototype,
+      itemCount: tracks.length,
       itemBuilder: (_, i) {
-        if (i == 0) {
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              16 * scale,
-              4 * scale,
-              16 * scale,
-              10 * scale,
-            ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: GradientPill(
-                    label: 'Shuffle',
-                    icon: Icons.shuffle_rounded,
-                    height: 44,
-                    onTap: () => controller.shuffleAll(tracks),
-                  ),
-                ),
-                SizedBox(width: 12 * scale),
-                Expanded(
-                  child: OutlinePill(
-                    label: 'Play all',
-                    icon: Icons.play_arrow_rounded,
-                    height: 44,
-                    onTap: () => controller.playAll(tracks),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-        final t = tracks[i - 1];
+        final t = tracks[i];
         return SongTile(track: t, onTap: () => controller.play(tracks, t), selection: controller.selection);
       },
     );

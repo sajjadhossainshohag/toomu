@@ -4,6 +4,8 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/utils/host_os.dart';
+import '../../core/utils/newest_first.dart';
 import '../../services/download_service.dart';
 import '../models/track.dart';
 
@@ -63,6 +65,10 @@ class LocalMusicProvider {
   }
 }
 
+/// Covers and video thumbnails asked of Android: three at a time, as many as its side works on at once
+/// (MainActivity's `io`), so that the order is settled here and nothing else waits behind a whole fling's pictures.
+final libraryPictures = NewestFirst(3);
+
 /// In-memory LRU cache of cover art so list scrolling doesn't re-query.
 class ArtworkCache {
   ArtworkCache._();
@@ -76,15 +82,18 @@ class ArtworkCache {
   static Future<Uint8List?> load(int songId, {int size = 200}) {
     final key = '$songId@$size';
     final hit = _cache.remove(key);
-    if (hit != null) return _cache[key] = hit; // refresh LRU position
-    final future = _fetch(songId, size);
+    if (hit != null) {
+      libraryPictures.again(('artwork', key));
+      return _cache[key] = hit; // refresh LRU position
+    }
+    final future = libraryPictures.run(('artwork', key), () => _fetch(songId, size));
     _cache[key] = future;
     if (_cache.length > _maxEntries) _cache.remove(_cache.keys.first);
     return future;
   }
 
   static Future<Uint8List?> _fetch(int songId, int size) async {
-    if (!Platform.isAndroid) return null;
+    if (!HostOs.isAndroid) return null;
     try {
       return await _channel.invokeMethod<Uint8List>('artwork', {'id': songId, 'size': size});
     } on PlatformException {

@@ -21,6 +21,12 @@ import '../../controllers/videos_controller.dart';
 class VideoTile extends StatelessWidget {
   const VideoTile({required this.video, required this.onTap, this.onMenu, this.selection, super.key});
 
+  /// A row as tall as any (two lines of title), for lists that need to know.
+  static final Widget prototype = VideoTile(
+    video: const VideoItem(uri: '', title: 'Ág আঁ\nÁg আঁ', size: 1),
+    onTap: () {},
+  );
+
   final VideoItem video;
   final VoidCallback onTap;
   final VoidCallback? onMenu;
@@ -153,8 +159,8 @@ class _Thumb extends StatelessWidget {
                   ),
                 ),
               ),
-            // Watched-so-far bar (refreshes when returning from the player).
-            Obx(() {
+            // Watched-so-far bar (refreshes when returning from the player); none on the [VideoTile.prototype].
+            if (video.uri.isNotEmpty) Obx(() {
               if (Get.isRegistered<VideosController>()) {
                 Get.find<VideosController>().watchedVersion.value;
               }
