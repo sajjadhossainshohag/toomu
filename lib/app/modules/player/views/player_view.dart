@@ -278,17 +278,23 @@ class _SeekBar extends StatelessWidget {
       color: ink.withValues(alpha: 0.55),
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
     );
-    // The bar follows the position (up to 10 times a second) in its own layer; the times change once a second.
+    // The bar follows the position in its own layer, a pixel at a time; the times change once a second.
+    final pixels = MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context);
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: 12 * scale),
       child: Column(
         children: <Widget>[
           RepaintBoundary(
-            child: Obx(() {
+            child: ObxSelect<(double, double, Duration?, Duration?)>(select: () {
               final total = audio.duration.value.inMilliseconds.toDouble();
-              final pos = controller.dragValue.value ??
-                  audio.position.value.inMilliseconds.clamp(0, total).toDouble();
-              final a = audio.abStart.value, b = audio.abEnd.value;
+              return (
+                controller.dragValue.value ?? wholePixels(audio.position.value.inMilliseconds, total, pixels) * total,
+                total,
+                audio.abStart.value,
+                audio.abEnd.value,
+              );
+            }, builder: (_, bar) {
+              final (pos, total, a, b) = bar;
               return Stack(
                 alignment: Alignment.center,
                 children: <Widget>[

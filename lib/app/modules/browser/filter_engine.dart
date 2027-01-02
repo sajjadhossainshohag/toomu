@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 /// What a page request loads, as far as filter `$type` options care.
 enum ResourceType { script, image, stylesheet, subdocument, xmlhttprequest, media, font, object, ping, websocket, other }
@@ -45,12 +46,14 @@ class FilterEngine {
   bool? decide(String url, {required String pageUrl, required bool thirdParty, ResourceType? type}) {
     final lower = url.toLowerCase();
     final tokens = _tokens(lower);
-    final pageHost = hostOf(pageUrl);
+    _runs.mark(lower);
+    final pageHost = _hostOfPage(pageUrl);
     bool hit(Map<String, List<NetworkFilter>> index) {
       for (final t in tokens) {
         final list = index[t];
         if (list == null) continue;
         for (final f in list) {
+          if (!_runs.mayHold(f.runs)) continue;
           if (f.matches(url, lower, pageHost: pageHost, thirdParty: thirdParty, type: type)) return true;
         }
       }
@@ -62,8 +65,28 @@ class FilterEngine {
     return null;
   }
 
+  final _runs = UrlRuns();
+
   /// `@@…$document`: no blocking or hiding at all on this page.
-  bool pageAllowed(String pageUrl) => _pageRule(_documentAllow, pageUrl);
+  bool pageAllowed(String pageUrl) {
+    if (pageUrl == _allowedFor) return _allowedPage;
+    _allowedPage = _pageRule(_documentAllow, pageUrl);
+    _allowedFor = pageUrl;
+    return _allowedPage;
+  }
+
+  // A page asks for hundreds of things, one after the other: what only depends on the page is kept.
+  String? _allowedFor, _hostFor;
+  bool _allowedPage = false;
+  String _pageHost = '';
+
+  String _hostOfPage(String pageUrl) {
+    if (pageUrl != _hostFor) {
+      _pageHost = hostOf(pageUrl);
+      _hostFor = pageUrl;
+    }
+    return _pageHost;
+  }
 
   // -------------------------------------------------------- element hiding
 
@@ -246,7 +269,6 @@ class FilterEngine {
   // ------------------------------------------------------------- matching
 
   static final _keywordCandidates = RegExp(r'[^a-z0-9%*][a-z0-9%]{2,}(?=[^a-z0-9%*])');
-  static final _urlTokens = RegExp(r'[a-z0-9%]{2,}');
 
   /// The word in [pattern] the filter is filed under: a whole word any
   /// matching URL must contain, used least so far. "" for none.
@@ -264,8 +286,22 @@ class FilterEngine {
     return best;
   }
 
-  static List<String> _tokens(String lowerUrl) =>
-      [for (final m in _urlTokens.allMatches(lowerUrl)) m.group(0)!, ''];
+  /// The words (two letters, digits or % and more) of a URL, and "" for filters without one.
+  static List<String> _tokens(String lowerUrl) {
+    final out = <String>[];
+    var from = -1;
+    for (var i = 0; i < lowerUrl.length; i++) {
+      final c = lowerUrl.codeUnitAt(i);
+      if ((c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x25) {
+        if (from < 0) from = i;
+      } else if (from >= 0) {
+        if (i - from > 1) out.add(lowerUrl.substring(from, i));
+        from = -1;
+      }
+    }
+    if (from >= 0 && lowerUrl.length - from > 1) out.add(lowerUrl.substring(from));
+    return out..add('');
+  }
 
   bool _pageRule(List<NetworkFilter> rules, String pageUrl) {
     if (rules.isEmpty) return false;
@@ -317,6 +353,32 @@ class NetworkFilter {
   final Set<ResourceType>? types;
   final bool matchCase;
 
+  static final _special = RegExp(r'[*^|]+');
+  static final _beyondAscii = RegExp(r'[^\x00-\x7f]');
+
+  /// The plain text between the wildcards, in lower case and in order; empty when lower case can differ (beyond
+  /// ASCII).
+  late final List<String> _plain = _beyondAscii.hasMatch(pattern)
+      ? const []
+      : [for (final p in pattern.toLowerCase().split(_special)) if (p.isNotEmpty) p];
+
+  late final bool _wild = pattern.contains('*');
+
+  /// What [UrlRuns.mayHold] asks for.
+  late final Uint16List runs = UrlRuns.of(_plain);
+
+  /// Each plain part comes after the one before it. Without this, a pattern with several "*" tried every way to
+  /// split a long address (many seconds for the worst ones).
+  bool _inOrder(String lowerUrl) {
+    var from = 0;
+    for (final part in _plain) {
+      final at = lowerUrl.indexOf(part, from);
+      if (at < 0) return false;
+      from = at + part.length;
+    }
+    return true;
+  }
+
   // Made on first use: most filters never meet a URL that could match.
   RegExp? _regex;
   RegExp get regex => _regex ??= RegExp(toRegex(pattern), caseSensitive: matchCase);
@@ -331,6 +393,7 @@ class NetworkFilter {
     if (t != null && type != null && !t.contains(type)) return false;
     if (excludeDomains.any((d) => FilterEngine.onDomain(pageHost, d))) return false;
     if (includeDomains.isNotEmpty && !includeDomains.any((d) => FilterEngine.onDomain(pageHost, d))) return false;
+    if (_wild && !_inOrder(lowerUrl)) return false;
     return regex.hasMatch(matchCase ? url : lowerUrl);
   }
 
@@ -361,5 +424,42 @@ class NetworkFilter {
     }
     if (anchoredEnd) b.write(r'$');
     return b.toString();
+  }
+}
+
+/// Which runs of three characters a URL holds, as bits: dozens of filters share words like "com" and "js", and a
+/// few bit tests rule nearly all of them out before any regular expression runs. Two runs can share a bit, so
+/// "may" only.
+class UrlRuns {
+  static const _size = 1 << 13;
+  static const _most = 8;
+
+  final _bits = Uint32List(_size >> 5);
+
+  static int _bit(int a, int b, int c) => (a * 961 + b * 31 + c) & (_size - 1);
+
+  void mark(String lowerUrl) {
+    _bits.fillRange(0, _bits.length, 0);
+    for (var i = 2; i < lowerUrl.length; i++) {
+      final bit = _bit(lowerUrl.codeUnitAt(i - 2), lowerUrl.codeUnitAt(i - 1), lowerUrl.codeUnitAt(i));
+      _bits[bit >> 5] |= 1 << (bit & 31);
+    }
+  }
+
+  /// The runs every URL matching the plain [parts] holds, at most [_most], spread over them.
+  static Uint16List of(List<String> parts) {
+    final all = [
+      for (final p in parts)
+        for (var i = 2; i < p.length; i++) _bit(p.codeUnitAt(i - 2), p.codeUnitAt(i - 1), p.codeUnitAt(i)),
+    ];
+    if (all.length <= _most) return Uint16List.fromList(all);
+    return Uint16List.fromList([for (var i = 0; i < _most; i++) all[i * (all.length - 1) ~/ (_most - 1)]]);
+  }
+
+  bool mayHold(Uint16List runs) {
+    for (final bit in runs) {
+      if (_bits[bit >> 5] & (1 << (bit & 31)) == 0) return false;
+    }
+    return true;
   }
 }

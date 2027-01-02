@@ -55,12 +55,14 @@ class RedirectGuard {
 
   static const _secondLevel = {'co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'gob', 'mil', 'nic', 'ltd', 'plc', 'sch'};
 
+  static final _number = RegExp(r'^\d+$');
+
   static String siteOf(String host) {
     // shortcut: guesses the registrable domain without the public-suffix list
     // (only "<common word>.<country>" counts as a suffix); add the list if
     // that blocks real sites.
     final labels = host.toLowerCase().split('.').where((l) => l.isNotEmpty).toList();
-    if (labels.length < 3 || RegExp(r'^\d+$').hasMatch(labels.last)) return labels.join('.');
+    if (labels.length < 3 || _number.hasMatch(labels.last)) return labels.join('.');
     final n = labels.length;
     final keep = labels[n - 1].length == 2 && _secondLevel.contains(labels[n - 2]) ? 3 : 2;
     return labels.sublist(n - keep).join('.');

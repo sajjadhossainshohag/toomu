@@ -36,6 +36,39 @@ void main() {
     });
   });
 
+  test('a filter works the same whatever its plain part looks like', () {
+    final e = engine('ad.Box_\n/a*b/ads/x\n||x.net^*/Track^\n^promo^\n|http://only.start/ads');
+    expect(decide(e, 'https://x.com/ad.box_1'), isTrue);
+    expect(decide(e, 'https://x.com/adXbox_1'), isNull);
+    expect(decide(e, 'https://x.com/a1/2b/ads/x'), isTrue);
+    expect(decide(e, 'https://x.com/b/ads/a'), isNull);
+    expect(decide(e, 'https://x.net/1/TRACK?x'), isTrue);
+    expect(decide(e, 'https://x.net/1/tracker'), isNull);
+    expect(decide(e, 'https://y.com/promo'), isTrue);
+    expect(decide(e, 'http://only.start/ads1'), isTrue);
+    expect(decide(e, 'http://y.com/http://only.start/ads1'), isNull);
+  });
+
+  test('a very long address does not freeze the page', () {
+    final e = engine('||cdn.com/combo?*&*&*.js|');
+    final url = 'https://cdn.com/combo?${'&' * 2500}';
+    final clock = Stopwatch()..start();
+    expect(decide(e, url), isNull);
+    expect(clock.elapsedMilliseconds, lessThan(500), reason: 'every way to split it was tried: many seconds');
+    expect(decide(e, '$url.js'), isTrue);
+  });
+
+  test('going to another page asks its rules again', () {
+    final e = engine('||ads.net^\n@@||free.com^\$document');
+    expect(e.pageAllowed('https://free.com/'), isTrue);
+    expect(e.pageAllowed('https://other.com/'), isFalse);
+    expect(e.pageAllowed('https://free.com/'), isTrue);
+    final only = engine(r'/promo.js$domain=site.com');
+    expect(decide(only, 'https://cdn.x/promo.js', pageUrl: 'https://site.com/'), isTrue);
+    expect(decide(only, 'https://cdn.x/promo.js', pageUrl: 'https://other.org/'), isNull);
+    expect(decide(only, 'https://cdn.x/promo.js', pageUrl: 'https://site.com/'), isTrue);
+  });
+
   group('options', () {
     test('\$third-party / ~third-party', () {
       final e = engine('||cdn.net/ad.js\$third-party\n||site.com/own-ad.js\$~third-party');

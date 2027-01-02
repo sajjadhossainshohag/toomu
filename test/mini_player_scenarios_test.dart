@@ -63,6 +63,29 @@ void main() {
     expect(find.text('Episode 1'), findsNothing);
   });
 
+  testWidgets('the progress line draws a frame only when it moves a pixel, not 10 times a second', (tester) async {
+    final (audio, _) = await app(tester);
+    audio.queue.add(const Track(id: 't', title: 'A podcast', uri: 'file:///m/a.mp3'));
+    audio.currentIndex.value = 0;
+    audio.duration.value = const Duration(hours: 1);
+    await tester.pumpAndSettle();
+
+    var frames = 0;
+    // 10 s on a 2400 px line: it moves 6 or 7 px.
+    for (var ms = 100; ms <= 10000; ms += 100) {
+      audio.position.value = Duration(milliseconds: ms);
+      await tester.idle();
+      if (tester.binding.hasScheduledFrame) frames++;
+      await tester.pump();
+    }
+    expect(frames, inInclusiveRange(4, 10), reason: 'each frame blurs the bottom bar again');
+
+    audio.position.value = const Duration(minutes: 30);
+    await tester.pump();
+    final line = tester.widget<FractionallySizedBox>(find.byType(FractionallySizedBox));
+    expect(line.widthFactor, closeTo(0.5, 0.001));
+  });
+
   testWidgets('a song shows its title, and the next song’s once it changes', (tester) async {
     final (audio, _) = await app(tester);
     final dir2 = Directory('${dir.path}/songs')..createSync(recursive: true);

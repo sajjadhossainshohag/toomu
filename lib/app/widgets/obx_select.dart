@@ -3,6 +3,14 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
+/// How far [position] is into [total], 0 to 1, in steps of one of a bar's [pixels]: it changes only when the bar
+/// would look different.
+double wholePixels(num position, num total, double pixels) {
+  if (total <= 0 || pixels < 1) return 0;
+  final steps = pixels.floor();
+  return ((position / total).clamp(0, 1) * steps).floor() / steps;
+}
+
 /// Like [Obx], but rebuilds only when [select]'s result changes, not on every change of the values it reads.
 /// The player's time reads a position that moves 10 times a second, but its text changes once a second; the
 /// chapter title changes once per chapter.

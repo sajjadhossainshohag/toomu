@@ -14,6 +14,7 @@ import '../data/models/video_item.dart';
 import '../data/providers/local_video_provider.dart';
 import '../services/audio_player_service.dart';
 import '../services/video_session_service.dart';
+import 'obx_select.dart';
 import 'round_icon_button.dart';
 import 'track_artwork.dart';
 import '../core/utils/formatters.dart';
@@ -118,23 +119,27 @@ class MiniPlayer extends StatelessWidget {
                 ),
                 SizedBox(
                   height: 2.5 * scale,
-                  // Position ticks several times a second: only the bar rebuilds, and its own layer keeps the repaint
-                  // from spreading to the whole screen behind it.
+                  // The position comes 10 times a second, but the line only draws when it moves a pixel (every few
+                  // tenths of a second in a song, every few seconds in a long mix): each frame also blurs the page
+                  // under the bottom bar again. Its own layer keeps the repaint from the screen behind it.
                   child: RepaintBoundary(
-                    child: Obx(() {
-                      final total = audio.duration.value.inMilliseconds;
-                      final progress = total <= 0 ? 0.0 : audio.position.value.inMilliseconds / total;
-                      return Align(
+                    child: ObxSelect<double>(
+                      select: () => wholePixels(
+                        audio.position.value.inMilliseconds,
+                        audio.duration.value.inMilliseconds,
+                        MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context),
+                      ),
+                      builder: (context, progress) => Align(
                         alignment: Alignment.centerLeft,
                         child: FractionallySizedBox(
-                          widthFactor: progress.clamp(0, 1).toDouble(),
+                          widthFactor: progress,
                           child: DecoratedBox(
                             decoration: BoxDecoration(gradient: BrandColors.of(context).progressGradient),
                             child: const SizedBox.expand(),
                           ),
                         ),
-                      );
-                    }),
+                      ),
+                    ),
                   ),
                 ),
               ],

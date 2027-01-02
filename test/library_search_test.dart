@@ -42,17 +42,36 @@ void main() {
   test('a video is found by a line said in it, at that moment; title matches come first', () {
     final a = task('a', 'Cooking show');
     final b = task('b', 'Dal recipe');
-    final hits = LibrarySearch.search('dal', [a, b], {
-      'a': [
+    final said = {
+      'a': SaidLines([
         (start: const Duration(seconds: 5), text: 'Welcome back'),
         (start: const Duration(minutes: 3), text: 'Now add the DAL and stir'),
         (start: const Duration(minutes: 4), text: 'more dal'),
-      ],
-    });
+      ]),
+    };
+    final hits = LibrarySearch.search('dal', [a, b], said);
     expect(hits.map((h) => h.task), [b, a]);
     expect(hits.last.at, const Duration(minutes: 3));
     expect(hits.last.line, 'Now add the DAL and stir');
     expect(hits.first.at, isNull);
+    // The first and the last line too, and never words of two lines together.
+    expect(LibrarySearch.search('welcome', [a], said).single.at, const Duration(seconds: 5));
+    expect(LibrarySearch.search('MORE dal', [a], said).single.line, 'more dal');
+    expect(LibrarySearch.search('back now', [a], said), isEmpty);
+    expect(LibrarySearch.search('stirmore', [a], said), isEmpty);
+  });
+
+  test('lines whose lower case is longer (Turkish İ) are still found at their own time', () {
+    final said = {
+      'a': SaidLines([
+        (start: const Duration(seconds: 1), text: 'İİİİİİİİİİ'),
+        (start: const Duration(seconds: 2), text: 'merhaba'),
+        (start: const Duration(seconds: 3), text: 'son'),
+      ]),
+    };
+    final hit = LibrarySearch.search('merhaba', [task('a', 'x')], said).single;
+    expect(hit.at, const Duration(seconds: 2));
+    expect(hit.line, 'merhaba');
   });
 
   test("subtitles saved beside a downloaded video are read for search", () async {
@@ -66,6 +85,6 @@ void main() {
       (id: 'o', path: '${dir.path}/Other.mp4'),
     ]);
     expect(cues.keys, ['s']);
-    expect(cues['s']!.single.text, 'secret ingredient');
+    expect(cues['s']!.cues.single.text, 'secret ingredient');
   });
 }

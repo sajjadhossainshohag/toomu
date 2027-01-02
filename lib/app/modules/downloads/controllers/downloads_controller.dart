@@ -55,7 +55,7 @@ class DownloadsController extends GetxController {
   final searching = false.obs;
   final query = ''.obs;
   final hits = <LibraryHit>[].obs;
-  Map<String, List<Cue>> _cues = const {};
+  Map<String, SaidLines> _cues = const {};
   String _cuesOf = '';
 
   void openSearch() {

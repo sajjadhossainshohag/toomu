@@ -68,6 +68,10 @@ class BrowsingHistory {
   /// adding another row.
   static const sameVisit = Duration(minutes: 30);
 
+  /// Whether [later] took [earlier]'s row instead of a new one: the same page within [sameVisit].
+  static bool sameRow(PageVisit earlier, PageVisit later) =>
+      earlier.bare == later.bare && later.at.difference(earlier.at) < sameVisit;
+
   /// A read-only view (no copy).
   List<PageVisit> get entries => UnmodifiableListView(_entries);
 
@@ -80,9 +84,8 @@ class BrowsingHistory {
   /// Records a visit; false when there was nothing to record.
   bool visit(String url, String title, DateTime now) {
     if (!remembered(url)) return false;
-    final bare = bareUrl(url);
     final latest = _entries.isEmpty ? null : _entries.first;
-    if (latest != null && latest.bare == bare && now.difference(latest.at) < sameVisit) {
+    if (latest != null && sameRow(latest, PageVisit(url: url, title: title, at: now))) {
       _entries[0] = latest.copyWith(title: title.isEmpty ? latest.title : title, at: now);
     } else {
       _entries.insert(0, PageVisit(url: url, title: title, at: now));

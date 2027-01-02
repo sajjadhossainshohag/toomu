@@ -194,6 +194,23 @@ void main() {
 
     final time = find.byKey(PlayerView.timeKey);
     expect(time, findsOneWidget);
+    audio.duration.value = const Duration(hours: 2); // a long mix: a report moves the bar 0.015 px
+    await tester.pump();
+    final still = await rebuiltDuring(() async {
+      for (var ms = 100; ms < 900; ms += 100) {
+        audio.position.value = Duration(milliseconds: ms);
+        await tester.pump();
+      }
+    });
+    expect(still, isEmpty, reason: 'nothing on the screen moved');
+    audio.position.value = const Duration(hours: 1);
+    await tester.pump();
+    expect(barMs(tester), closeTo(3600000, 7200));
+    audio
+      ..position.value = Duration.zero
+      ..duration.value = const Duration(minutes: 3);
+    await tester.pump();
+
     var rebuilt = await rebuiltDuring(() async {
       for (var ms = 100; ms < 1000; ms += 100) {
         audio.position.value = Duration(milliseconds: ms);

@@ -15,6 +15,38 @@ class LibraryHit {
   final Duration? at;
 }
 
+/// What is said in one video, ready to search: its lines in lower case as one text. Lower-casing them for every
+/// search took most of its time (100 videos hold over 100,000 lines).
+class SaidLines {
+  SaidLines(this.cues) {
+    final all = StringBuffer();
+    for (final c in cues) {
+      _starts.add(all.length);
+      all.writeln(c.text.toLowerCase());
+    }
+    _text = all.toString();
+  }
+
+  final List<Cue> cues;
+
+  /// Where each line begins in [_text].
+  final List<int> _starts = [];
+  late final String _text;
+
+  /// The first line holding [query] (made from lower case), or null.
+  /// (A pattern: it goes through long text many times as fast as `indexOf`.)
+  Cue? firstWith(RegExp query) {
+    final at = query.firstMatch(_text)?.start;
+    if (at == null) return null;
+    var low = 0, high = _starts.length - 1;
+    while (low < high) {
+      final mid = (low + high + 1) ~/ 2;
+      _starts[mid] <= at ? low = mid : high = mid - 1;
+    }
+    return cues[low];
+  }
+}
+
 abstract class LibrarySearch {
   static final _time = RegExp(r'^(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})');
   static final _tags = RegExp(r'<[^>]*>|\{\\[^}]*\}');
@@ -50,8 +82,8 @@ abstract class LibrarySearch {
 
   /// The subtitle lines of each finished video that has subtitle files beside it (SRT/VTT), by task id.
   /// Reads files: run it off the UI thread.
-  static Map<String, List<Cue>> readCues(List<({String id, String path})> videos) {
-    final out = <String, List<Cue>>{};
+  static Map<String, SaidLines> readCues(List<({String id, String path})> videos) {
+    final out = <String, SaidLines>{};
     for (final v in videos) {
       final cues = <Cue>[];
       for (final side in Subtitles.sidecarsOf(v.path)) {
@@ -62,7 +94,7 @@ abstract class LibrarySearch {
         } catch (_) {}
         if (cues.isNotEmpty) break; // one language is enough to find a moment
       }
-      if (cues.isNotEmpty) out[v.id] = cues;
+      if (cues.isNotEmpty) out[v.id] = SaidLines(cues);
     }
     return out;
   }
@@ -71,10 +103,11 @@ abstract class LibrarySearch {
 
   /// Downloads whose title or channel holds every word of [query]; then those where a subtitle line holds
   /// the whole query, at its first such line.
-  static List<LibraryHit> search(String query, List<DownloadTask> tasks, Map<String, List<Cue>> cues) {
+  static List<LibraryHit> search(String query, List<DownloadTask> tasks, Map<String, SaidLines> said) {
     final q = _fold(query.trim());
     if (q.isEmpty) return const [];
     final words = q.split(RegExp(r'\s+'));
+    final phrase = RegExp(RegExp.escape(q));
     final byName = <LibraryHit>[];
     final bySaid = <LibraryHit>[];
     for (final t in tasks) {
@@ -83,12 +116,8 @@ abstract class LibrarySearch {
         byName.add(LibraryHit(t));
         continue;
       }
-      for (final c in cues[t.id] ?? const <Cue>[]) {
-        if (_fold(c.text).contains(q)) {
-          bySaid.add(LibraryHit(t, line: c.text, at: c.start));
-          break;
-        }
-      }
+      final line = said[t.id]?.firstWith(phrase);
+      if (line != null) bySaid.add(LibraryHit(t, line: line.text, at: line.start));
     }
     return [...byName, ...bySaid];
   }

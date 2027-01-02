@@ -116,6 +116,120 @@ void main() {
     expect(hist.read<List<dynamic>>('history'), hasLength(1));
   });
 
+  group('a long history', () {
+    List<Map<String, Object>> many(int n) => [
+      for (var i = 0; i < n; i++) {'u': 'https://old$i.com/', 't': 'Old $i', 'a': 1000000 - i},
+    ];
+
+    test('a page visited is saved without writing the thousands before it again', () async {
+      final main = await box(), hist = await box();
+      await hist.write('history', many(2500));
+      final before = hist.read<List<dynamic>>('history');
+      final s = store(main, hist);
+      await s.loadHistory();
+      s
+        ..visit('https://new.com/', '')
+        ..retitle('https://new.com/', 'New')
+        ..onClose();
+      expect(hist.read<List<dynamic>>('history'), same(before), reason: 'not written again');
+
+      final again = store(main, hist);
+      await again.loadHistory();
+      expect(again.history.entries, hasLength(2501));
+      expect(again.history.entries.first.title, 'New');
+      expect(again.history.entries[1].title, 'Old 0');
+    });
+
+    test('many pages over several starts all stay, in order, each once', () async {
+      final main = await box(), hist = await box();
+      await hist.write('history', many(1000));
+      for (var start = 0; start < 6; start++) {
+        final s = store(main, hist);
+        await s.loadHistory();
+        for (var i = 0; i < 45; i++) {
+          s.visit('https://p$start-$i.com/', 'P $start $i');
+          if (i % 10 == 0) s.onClose();
+        }
+        s.onClose();
+      }
+      final s = store(main, hist);
+      await s.loadHistory();
+      expect(s.history.entries, hasLength(1000 + 6 * 45));
+      expect(s.history.entries.take(270).map((v) => v.title), [
+        for (var start = 5; start >= 0; start--)
+          for (var i = 44; i >= 0; i--) 'P $start $i',
+      ]);
+      expect(s.history.entries.skip(270).map((v) => v.title), [for (var i = 0; i < 1000; i++) 'Old $i']);
+    });
+
+    test('the newest page opened again after a restart is not listed twice', () async {
+      final main = await box(), hist = await box();
+      await hist.write('history', [
+        {'u': 'https://a.com/', 't': 'A', 'a': DateTime.now().millisecondsSinceEpoch - 60000},
+        ...many(1000),
+      ]);
+      final s = store(main, hist);
+      await s.loadHistory();
+      s
+        ..visit('https://a.com/', 'A again')
+        ..onClose();
+      final again = store(main, hist);
+      await again.loadHistory();
+      expect(again.history.entries, hasLength(1001));
+      expect(again.history.entries.first.title, 'A again');
+    });
+
+    test('a page reopened now and then over hours is still one row after a restart', () async {
+      final main = await box(), hist = await box();
+      final at = DateTime.now().millisecondsSinceEpoch;
+      await hist.write('history', [
+        {'u': 'https://a.com/', 't': 'A', 'a': at - 29 * 60000},
+        ...many(1000),
+      ]);
+      var s = store(main, hist);
+      await s.loadHistory();
+      s
+        ..visit('https://a.com/', 'A')
+        ..onClose();
+      // As if its first visit had been two hours ago, each next one within half an hour of the last.
+      await hist.write('history', [
+        {'u': 'https://a.com/', 't': 'A', 'a': at - 120 * 60000},
+        ...many(1000),
+      ]);
+      s = store(main, hist);
+      await s.loadHistory();
+      expect(s.history.entries, hasLength(1001));
+    });
+
+    test('a visit removed, and a history cleared, do not come back', () async {
+      final main = await box(), hist = await box();
+      await hist.write('history', many(1000));
+      var s = store(main, hist);
+      await s.loadHistory();
+      s
+        ..visit('https://new.com/', 'New')
+        ..visit('https://secret.com/', 'Secret')
+        ..onClose();
+      s = store(main, hist);
+      await s.loadHistory();
+      s
+        ..removeVisit(s.history.entries.first)
+        ..onClose();
+      s = store(main, hist);
+      await s.loadHistory();
+      expect(s.history.entries.first.title, 'New');
+      expect(s.history.entries, hasLength(1001));
+
+      s.visit('https://more.com/', 'More');
+      await s.clearHistory();
+      s.onClose();
+      s = store(main, hist);
+      await s.loadHistory();
+      expect(s.history.entries, isEmpty);
+      expect('${main.read<dynamic>('recent_visits')}', isNot(contains('com')), reason: 'nothing left on disk either');
+    });
+  });
+
   test('clearing history waits for it to load, so nothing comes back', () async {
     final hist = await box();
     await hist.write('history', [

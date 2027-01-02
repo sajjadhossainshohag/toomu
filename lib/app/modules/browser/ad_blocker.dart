@@ -31,8 +31,20 @@ class AdBlocker {
   /// The site ads are judged by ("news.example.co.uk" → "example.co.uk").
   static String siteOf(String url) => RedirectGuard.siteOf(Uri.tryParse(url)?.host ?? '');
 
+  // Asked for every request of the page.
+  String? _siteFor;
+  String _pageSite = '';
+
+  String _siteOfPage(String pageUrl) {
+    if (pageUrl != _siteFor) {
+      _pageSite = siteOf(pageUrl);
+      _siteFor = pageUrl;
+    }
+    return _pageSite;
+  }
+
   bool allowedOn(String pageUrl) {
-    final site = siteOf(pageUrl);
+    final site = _siteOfPage(pageUrl);
     return site.isNotEmpty && _allowed().contains(site);
   }
 
@@ -44,7 +56,7 @@ class AdBlocker {
     if (filters != null && filters.pageAllowed(pageUrl)) return false;
     final site = RedirectGuard.siteOf(request.host);
     if (site.isEmpty) return false;
-    final thirdParty = site != siteOf(pageUrl);
+    final thirdParty = site != _siteOfPage(pageUrl);
     final verdict = filters?.decide(request.toString(), pageUrl: pageUrl, thirdParty: thirdParty, type: type);
     if (verdict != null) return verdict;
     // Hosts list: whole sites, so never the page's own.
